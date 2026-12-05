@@ -1,0 +1,29 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Translatio with its test tools
+        run: python -m pip install -e ".[test,ui-test]"
+      - name: Install browser engines (Chromium, WebKit = Safari's engine)
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then python -m playwright install --with-deps chromium webkit
+          else python -m playwright install chromium webkit; fi
+      - name: The command starts
+        run: translatio --help
+      - name: Tests
+        run: python -m pytest -q

@@ -1,0 +1,71 @@
+# Translatio
+
+Translatio takes a scholarly text from a PDF to a faithful Markdown master and on to a
+translation into a language of your choice, stage by stage, in your browser.
+
+It is built for the Digital Humanities: footnotes, the printed page numbers and quotations
+in ancient languages are kept, not flattened. You bring a key for a language model
+(Gemini, Anthropic, or anything that speaks the OpenAI interface, including local models
+through Ollama or LM Studio), or none at all for the parts that need none.
+
+Translatio is part of the Archilles family and uses
+[Scriptor](https://github.com/kasssandr/archilles-scriptor) to read the PDF.
+
+## How it works
+
+A project goes through five stages. Within a stage you go as many rounds as you need;
+only you close a stage, and you decide what comes next.
+
+| Stage | Closed when |
+|---|---|
+| 1 Intake | the source, its languages and metadata are settled |
+| 2 Master | the transcription in the original language is faithful and ready to translate |
+| 3 Template | quotations in third languages and name forms are decided |
+| 4 Translation | the translation is complete and checked |
+| 5 Output | the formats you ordered (Markdown, EPUB, PDF) are made and delivered |
+
+In the master stage you see the page image on the left and the master on the right; both
+scroll together. Findings of the checks (note numbering, page marks, open italics, stray
+stamps) and your own notes sit in the text as underlines with a small bubble. A model can
+read a page image and propose corrections; you accept or refuse each change. Every round
+leaves a version; nothing is overwritten. The working copy is a plain Markdown file, so you
+may also edit it in any other editor; Translatio takes such a change in as a version of
+its own.
+
+**Status:** under construction. This release holds stages 1 and 2. Template, translation
+and output follow.
+
+## Install and start
+
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/), which also brings
+Python. Then, on Windows, macOS or Linux:
+
+```
+uv tool install git+https://github.com/kasssandr/archilles-translatio
+translatio
+```
+
+Translatio starts a small server on your own machine (only reachable from it) and opens
+your browser. Projects are kept in `Documents/Translatio` unless you choose another folder
+in the settings.
+
+## Privacy
+
+Your API keys stay in a settings file in your user folder, never in a project. When you
+run a page correction, the page image and its text go to the provider you chose. With a
+local model nothing leaves your machine.
+
+## Development
+
+```
+pip install -e ".[test,ui-test]"
+python -m playwright install chromium webkit
+python -m pytest
+```
+
+The interface needs no build step. The editor component (CodeMirror 6) is bundled once
+into `src/translatio/web/vendor/codemirror.js`; `tools/cm-bundle` rebuilds it.
+
+## License
+
+MIT. Scriptor depends on PyMuPDF, which is licensed under the AGPL.

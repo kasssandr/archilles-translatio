@@ -1,0 +1,180 @@
+// The master editor: plain Markdown underneath, the marks made legible on top,
+// findings and notes as underlines with a bubble at their end.
+import {
+  EditorState, StateField, StateEffect, RangeSetBuilder, EditorView, Decoration, ViewPlugin,
+  WidgetType, keymap, drawSelection, hoverTooltip, defaultKeymap, history, historyKeymap,
+  search, searchKeymap, highlightSelectionMatches,
+} from "./vendor/codemirror.js";
+
+// ----- the marks of the master, made legible ---------------------------------
+
+const RX = {
+  page: /\[p\. [^\]\n]+\]/g,
+  region: /\[region: [^\]\n]+\]/g,
+  ref: /\[\^\d+\](?!:)/g,
+  italic: /(?<![\\*])\*(?![\s*])([^*\n]+?)(?<![\s\\])\*(?!\*)/g,
+  dnt: /<dnt>[\s\S]*?<\/dnt>/g,
+};
+const M = {
+  page: Decoration.mark({ class: "t-page" }), region: Decoration.mark({ class: "t-region" }),
+  ref: Decoration.mark({ class: "t-ref" }), it: Decoration.mark({ class: "t-it" }),
+  syntax: Decoration.mark({ class: "t-syntax" }), dnt: Decoration.mark({ class: "t-dnt" }),
+  defnum: Decoration.mark({ class: "t-defnum" }),
+};
+const L = {
+  front: Decoration.line({ class: "t-front" }), def: Decoration.line({ class: "t-def" }),
+  h: [1, 2, 3, 4, 5, 6].map((n) => Decoration.line({ class: `t-h t-h${Math.min(n, 3)}` })),
+};
+
+function frontEnd(doc) {
+  if (doc.lines < 2 || doc.line(1).text !== "---") return 0;
+  for (let i = 2; i <= Math.min(doc.lines, 80); i++) if (doc.line(i).text === "---") return i;
+  return 0;
+}
+
+function buildSyntax(view) {
+  const ranges = [];
+  const doc = view.state.doc, fEnd = frontEnd(doc);
+  for (const { from, to } of view.visibleRanges) {
+    for (let pos = from; pos <= to;) {
+      const line = doc.lineAt(pos), text = line.text, base = line.from;
+      if (line.number <= fEnd) { ranges.push([base, base, L.front]); pos = line.to + 1; continue; }
+      const hm = /^(#{1,6}) /.exec(text);
+      if (hm) { ranges.push([base, base, L.h[hm[1].length - 1]]); ranges.push([base, base + hm[1].length, M.syntax]); }
+      const dm = /^\[\^(\d+)\]:/.exec(text);
+      if (dm) { ranges.push([base, base, L.def]); ranges.push([base, base + dm[0].length, M.defnum]); }
+      for (const [rx, deco] of [[RX.page, M.page], [RX.region, M.region], [RX.ref, M.ref], [RX.dnt, M.dnt]]) {
+        rx.lastIndex = 0;
+        for (let m; (m = rx.exec(text));) ranges.push([base + m.index, base + m.index + m[0].length, deco]);
+      }
+      RX.italic.lastIndex = 0;
+      for (let m; (m = RX.italic.exec(text));) {
+        const s = base + m.index, e = s + m[0].length;
+        ranges.push([s, s + 1, M.syntax], [s + 1, e - 1, M.it], [e - 1, e, M.syntax]);
+      }
+      pos = line.to + 1;
+    }
+  }
+  ranges.sort((a, b) => a[0] - b[0] || (a[2].startSide ?? 0) - (b[2].startSide ?? 0) || a[1] - b[1]);
+  const b = new RangeSetBuilder();
+  for (const [s, e, d] of ranges) { try { b.add(s, e, d); } catch (_) { /* overlapping order */ } }
+  return b.finish();
+}
+
+const syntaxPlugin = ViewPlugin.fromClass(class {
+  constructor(view) { this.decorations = buildSyntax(view); }
+  update(u) { if (u.docChanged || u.viewportChanged) this.decorations = buildSyntax(u.view); }
+}, { decorations: (v) => v.decorations });
+
+// ----- findings and notes ----------------------------------------------------
+
+const setItems = StateEffect.define();
+const SYMBOL = { error: "!", hint: "i", note: "✎", question: "?" };
+
+class Bubble extends WidgetType {
+  constructor(item) { super(); this.item = item; }
+  eq(o) { return o.item.id === this.item.id && o.item.kind === this.item.kind; }
+  toDOM() {
+    const s = document.createElement("span");
+    s.className = `bubble ${this.item.kind}`;
+    s.textContent = SYMBOL[this.item.kind] || "•";
+    s.dataset.item = this.item.id;
+    s.title = this.item.text;
+    return s;
+  }
+  ignoreEvent() { return false; }
+}
+
+const itemsField = StateField.define({
+  create: () => ({ items: [], deco: Decoration.none }),
+  update(val, tr) {
+    for (const e of tr.effects) if (e.is(setItems)) return build(e.value, tr.state.doc.length);
+    if (!tr.docChanged) return val;
+    const items = val.items.map((it) => ({ ...it, from: tr.changes.mapPos(it.from, 1), to: tr.changes.mapPos(it.to, -1) }));
+    return { items, deco: val.deco.map(tr.changes) };
+  },
+  provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
+});
+
+function build(items, len) {
+  const ok = items.filter((it) => it.from >= 0 && it.to <= len && it.from <= it.to)
+    .sort((a, b) => a.from - b.from || a.to - b.to);
+  const ranges = [];
+  for (const it of ok) {
+    const cls = it.kind === "error" ? "f-error" : it.kind === "hint" ? "f-hint" : `n-${it.kind}`;
+    if (it.to > it.from) ranges.push(Decoration.mark({ class: cls }).range(it.from, it.to));
+    ranges.push(Decoration.widget({ widget: new Bubble(it), side: 1 }).range(it.to));
+  }
+  return { items: ok, deco: Decoration.set(ranges, true) };
+}
+
+const tips = hoverTooltip((view, pos) => {
+  const hit = view.state.field(itemsField).items.filter((it) => it.from <= pos && pos <= it.to);
+  if (!hit.length) return null;
+  return {
+    pos: hit[0].from, end: hit[0].to, above: true,
+    create() {
+      const dom = document.createElement("div");
+      dom.className = "t-tip";
+      for (const it of hit) {
+        const k = document.createElement("span"); k.className = "k"; k.textContent = it.label || it.kind;
+        const p = document.createElement("div"); p.append(k, it.text);
+        dom.append(p);
+      }
+      return { dom };
+    },
+  };
+}, { hideOnChange: true });
+
+const flashEffect = StateEffect.define();
+const flashField = StateField.define({
+  create: () => Decoration.none,
+  update(d, tr) {
+    for (const e of tr.effects) if (e.is(flashEffect))
+      return e.value ? Decoration.set([Decoration.mark({ class: "n-flash" }).range(e.value[0], e.value[1])]) : Decoration.none;
+    return d.map(tr.changes);
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
+// ----- the editor ------------------------------------------------------------
+
+export function createEditor(parent, { doc = "", onChange, onBubble, onScroll } = {}) {
+  const view = new EditorView({
+    parent,
+    state: EditorState.create({
+      doc,
+      extensions: [
+        history(), drawSelection(), search({ top: true }), highlightSelectionMatches(),
+        keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]),
+        EditorView.lineWrapping, EditorView.perLineTextDirection.of(true),
+        syntaxPlugin, itemsField, flashField, tips,
+        EditorView.updateListener.of((u) => { if (u.docChanged && onChange) onChange(u); }),
+        EditorView.domEventHandlers({
+          mousedown(ev) {
+            const b = ev.target.closest && ev.target.closest(".bubble");
+            if (b && onBubble) { onBubble(b.dataset.item); ev.preventDefault(); return true; }
+            return false;
+          },
+        }),
+      ],
+    }),
+  });
+  parent.cmEditorView = view;   // for tests and the browser console
+  if (onScroll) view.scrollDOM.addEventListener("scroll", () => onScroll(view), { passive: true });
+  return {
+    view,
+    text: () => view.state.doc.toString(),
+    setDoc(text) {
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
+    },
+    setItems(items) { view.dispatch({ effects: setItems.of(items) }); },
+    selection() { const r = view.state.selection.main; return { from: r.from, to: r.to }; },
+    reveal(from, to = from) {
+      view.dispatch({ selection: { anchor: from }, effects: [EditorView.scrollIntoView(from, { y: "center" }),
+        flashEffect.of([from, Math.max(to, from + 1)])] });
+      view.focus();
+      setTimeout(() => view.dispatch({ effects: flashEffect.of(null) }), 1300);
+    },
+  };
+}

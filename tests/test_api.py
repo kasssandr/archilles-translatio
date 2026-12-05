@@ -1,0 +1,113 @@
+import json
+
+from conftest import make_pdf, wait
+
+
+def _new_project(client, env):
+    pdf = make_pdf(env / "sample.pdf")
+    r = client.post("/api/projects", files={"file": ("Sample Article.pdf", pdf.read_bytes(), "application/pdf")},
+                    data={"meta": json.dumps({"source_lang": "en", "target_lang": "de"})})
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+def test_requests_from_elsewhere_are_refused(env):
+    from fastapi.testclient import TestClient
+    from translatio.app import app
+    bare = TestClient(app)
+    assert bare.post("/api/projects").status_code == 403
+    assert bare.get("/api/projects", headers={"host": "evil.example"}).status_code == 403
+
+
+def test_project_from_pdf_to_master_versions(client, env):
+    pid = _new_project(client, env)
+    proj = client.get(f"/api/projects/{pid}").json()
+    assert proj["stages"]["intake"]["status"] == "open"
+    assert proj["target_lang"] == "de"
+
+    job = client.post(f"/api/projects/{pid}/scriptor").json()
+    done = wait(client, job["id"])
+    assert done["status"] == "done", done
+    t = client.get(f"/api/projects/{pid}/text/master").json()
+    assert "temple" in t["text"]
+    assert t["versions"][0]["author"] == "scriptor"
+
+    # an edit in Translatio, then held as a version
+    edited = t["text"].replace("temple", "sanctuary")
+    r = client.put(f"/api/projects/{pid}/text/master", json={"text": edited, "sha": t["sha"]})
+    assert r.status_code == 200
+    stale = client.put(f"/api/projects/{pid}/text/master", json={"text": edited, "sha": t["sha"]})
+    assert stale.status_code == 409          # the sha moved on: no blind overwrite
+    c = client.post(f"/api/projects/{pid}/text/master/commit", json={"label": "my fix"}).json()
+    assert c["version"] == 2
+    d = client.get(f"/api/projects/{pid}/text/master/diff", params={"a": 1, "b": "2"}).json()
+    assert any("sanctuary" in h["new"] for h in d["hunks"])
+
+    # a change made outside comes in as a version of its own
+    from translatio import settings
+    work = settings.root() / pid / "master" / "current.md"
+    work.write_text(edited.replace("builders", "masons"), encoding="utf-8")
+    t2 = client.get(f"/api/projects/{pid}/text/master").json()
+    assert t2["external"] == 3 and t2["versions"][-1]["author"] == "external"
+
+    # a note keeps its place
+    i = t2["text"].index("masons")
+    note = client.post(f"/api/projects/{pid}/notes",
+                       json={"stage": "master", "text": "check", "start": i, "end": i + 6}).json()
+    t3 = client.get(f"/api/projects/{pid}/text/master").json()
+    placed = [n for n in t3["notes"] if n["id"] == note["id"]][0]
+    assert t3["text"][placed["span"][0]:placed["span"][1]] == "masons"
+
+    # pages, page image and layout
+    info = client.get(f"/api/projects/{pid}/pages").json()
+    assert info["count"] == 3
+    png = client.get(f"/api/projects/{pid}/pages/1.png", params={"w": 400})
+    assert png.headers["content-type"] == "image/png"
+    lay = client.get(f"/api/projects/{pid}/layout").json()
+    assert lay and all(0 <= x["y"] <= 1 for x in lay)
+
+    # closing the stage holds the working copy; reopening marks later stages stale
+    client.post(f"/api/projects/{pid}/stages/master/close", json={"next": "template"})
+    s = client.get(f"/api/projects/{pid}").json()["stages"]
+    assert s["master"]["status"] == "done" and s["template"]["status"] == "open"
+    client.post(f"/api/projects/{pid}/stages/master/open")
+    s = client.get(f"/api/projects/{pid}").json()["stages"]
+    assert s["template"]["status"] == "stale"
+
+
+def test_page_correction_with_guard(client, env, monkeypatch):
+    pid = _new_project(client, env)
+    wait(client, client.post(f"/api/projects/{pid}/scriptor").json()["id"])
+    text = client.get(f"/api/projects/{pid}/text/master").json()["text"]
+    from translatio import correction, models
+    labels = correction.page_labels(text)
+    assert labels
+
+    calls = []
+
+    def fake(provider, conf, model, system, parts, **kw):
+        user = parts[-1]["text"]
+        sec = user.split("\n", 1)[1].split("\n\nNOTES:")[0]
+        calls.append(sec)
+        if len(calls) == 2:      # the second page loses its page mark: refused
+            sec = sec.replace("[p. ", "[page ")
+        return models.Reply(json.dumps({"text": sec.replace("temple", "Temple"),
+                                        "questions": [{"quote": "builders", "question": "Builders or masons?"}]}),
+                            100, 50)
+
+    monkeypatch.setattr(models, "complete", fake)
+    est = client.post(f"/api/projects/{pid}/correction/estimate", json={"scope": "all"}).json()
+    assert est["pages"] == len(labels) and est["tokens_in"] > 0
+    job = client.post(f"/api/projects/{pid}/correction", json={"scope": "all"}).json()
+    res = wait(client, job["id"])
+    assert res["status"] == "done", res
+    out = res["result"]
+    assert len(out["failures"]) == 1 and "marks" in out["failures"][0]["reason"]
+    review = client.get(f"/api/projects/{pid}/proposals/{out['proposal']}").json()
+    assert not review["stale"] and review["hunks"]
+    first = [review["hunks"][0]["id"]]
+    applied = client.post(f"/api/projects/{pid}/proposals/{out['proposal']}/apply", json={"accept": first}).json()
+    assert applied["accepted"] == 1
+    t = client.get(f"/api/projects/{pid}/text/master").json()
+    assert t["text"].count("Temple") == 1
+    assert any(n["kind"] == "question" for n in t["notes"])

@@ -1,0 +1,15 @@
+{
+  "name": "translatio-cm-bundle",
+  "private": true,
+  "description": "Builds web/vendor/codemirror.js once; the result is committed, so Translatio needs no build step.",
+  "scripts": {
+    "build": "esbuild entry.js --bundle --format=esm --minify --outfile=../../src/translatio/web/vendor/codemirror.js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0",
+    "@codemirror/state": "^6.5.0",
+    "@codemirror/view": "^6.36.0",
+    "@codemirror/commands": "^6.8.0",
+    "@codemirror/search": "^6.5.0"
+  }
+}

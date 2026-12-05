@@ -1,0 +1,377 @@
+"""The local server: a JSON interface for the browser and the static interface itself."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from translatio import __version__, anchors, checks, correction, diffing, jobs, pages, pipeline, settings
+from translatio.project import STAGES, VERSIONED, Project, ProjectError
+
+WEB = Path(__file__).parent / "web"
+ACCEPTED = (".pdf",)
+
+app = FastAPI(title="Translatio", version=__version__)
+app.mount("/static", StaticFiles(directory=WEB), name="static")
+
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "testserver")
+
+
+@app.middleware("http")
+async def _local_only(request: Request, call_next):
+    """Only this machine's browser, and only Translatio's own page: a foreign
+    host name (DNS rebinding) is refused, and a request that changes anything
+    must carry a header no other web page can send without our consent."""
+    from fastapi.responses import JSONResponse
+    host = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]")
+    if host not in LOCAL_HOSTS:
+        return JSONResponse({"detail": "forbidden host"}, status_code=403)
+    if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("x-translatio") != "1":
+        return JSONResponse({"detail": "missing X-Translatio header"}, status_code=403)
+    return await call_next(request)
+
+
+@app.exception_handler(ProjectError)
+async def _project_error(_req: Request, exc: ProjectError):
+    from fastapi.responses import JSONResponse
+    return JSONResponse({"detail": str(exc)}, status_code=409)
+
+
+def _project(pid: str) -> Project:
+    folder = settings.root() / pid
+    if not (folder / "project.json").is_file() or folder.parent != settings.root():
+        raise HTTPException(404, "no such project")
+    return Project(folder)
+
+
+def _versioned(stage: str) -> str:
+    if stage not in VERSIONED:
+        raise HTTPException(404, "this stage has no text")
+    return stage
+
+
+# ----- interface ----------------------------------------------------------
+
+@app.get("/")
+def index():
+    return FileResponse(WEB / "index.html")
+
+
+@app.get("/api/info")
+def info():
+    return {"version": __version__, "stages": STAGES}
+
+
+# ----- settings -----------------------------------------------------------
+
+@app.get("/api/settings")
+def get_settings():
+    return settings.public(settings.load())
+
+
+@app.put("/api/settings")
+def put_settings(body: dict):
+    body = dict(body)
+    for prov in (body.get("providers") or {}).values():   # an empty key field keeps the key
+        if isinstance(prov, dict) and not prov.get("api_key"):
+            prov.pop("api_key", None)
+        if isinstance(prov, dict):
+            prov.pop("has_key", None)
+    if body.get("root"):
+        Path(body["root"]).expanduser().mkdir(parents=True, exist_ok=True)
+    return settings.public(settings.save(body))
+
+
+# ----- projects -----------------------------------------------------------
+
+@app.get("/api/projects")
+def list_projects():
+    return [p.summary() for p in Project.list(settings.root())]
+
+
+@app.post("/api/projects")
+async def create_project(file: UploadFile = File(...), meta: str = Form("{}")):
+    name = Path(file.filename or "source.pdf").name
+    if not name.lower().endswith(ACCEPTED):
+        raise HTTPException(415, "Translatio reads PDF files for now")
+    content = await file.read()
+    p = Project.create(settings.root(), name, content, meta=json.loads(meta or "{}"))
+    return p.summary()
+
+
+@app.get("/api/projects/{pid}")
+def get_project(pid: str):
+    p = _project(pid)
+    return {**p.summary(), "jobs": [j.public() for j in jobs.for_project(pid)],
+            "proposals": correction.open_proposals(p)}
+
+
+@app.patch("/api/projects/{pid}")
+def patch_project(pid: str, body: dict):
+    p = _project(pid)
+    p.update_meta(body)
+    return p.summary()
+
+
+class StageMove(BaseModel):
+    next: str | None = None
+
+
+@app.post("/api/projects/{pid}/stages/{stage}/close")
+def close_stage(pid: str, stage: str, body: StageMove):
+    p = _project(pid)
+    if body.next and body.next not in STAGES:
+        raise HTTPException(400, "unknown next stage")
+    p.close_stage(stage, body.next)
+    return p.summary()
+
+
+@app.post("/api/projects/{pid}/stages/{stage}/open")
+def open_stage(pid: str, stage: str):
+    p = _project(pid)
+    p.open_stage(stage)
+    return p.summary()
+
+
+# ----- the text of a stage -------------------------------------------------
+
+def _text_payload(p: Project, stage: str) -> dict:
+    external = p.check_external(stage)
+    text = p.working_text(stage)
+    side = pipeline.sidecar(p) if stage == "master" else None
+    return {
+        "text": text,
+        "sha": p.data["working"].get(stage, {}).get("sha"),
+        "versions": p.versions(stage),
+        "external": external,
+        "findings": checks.check(text, side) if text else [],
+        "counts": checks.counts(text) if text else {},
+        "notes": p.placed_notes(stage, text),
+    }
+
+
+@app.get("/api/projects/{pid}/text/{stage}")
+def get_text(pid: str, stage: str):
+    return _text_payload(_project(pid), _versioned(stage))
+
+
+class Save(BaseModel):
+    text: str
+    sha: str | None = None
+
+
+@app.put("/api/projects/{pid}/text/{stage}")
+def put_text(pid: str, stage: str, body: Save):
+    p = _project(pid)
+    new_sha = p.save_working(_versioned(stage), body.text.replace("\r\n", "\n"), body.sha)
+    side = pipeline.sidecar(p) if stage == "master" else None
+    return {"sha": new_sha, "findings": checks.check(body.text, side),
+            "counts": checks.counts(body.text), "notes": p.placed_notes(stage, body.text)}
+
+
+class Commit(BaseModel):
+    label: str = ""
+
+
+@app.post("/api/projects/{pid}/text/{stage}/commit")
+def commit_text(pid: str, stage: str, body: Commit):
+    p = _project(pid)
+    n = p.commit_working(_versioned(stage), body.label)
+    return {"version": n, "versions": p.versions(stage)}
+
+
+@app.get("/api/projects/{pid}/text/{stage}/versions/{n}")
+def get_version(pid: str, stage: str, n: int):
+    return {"text": _project(pid).read_version(_versioned(stage), n)}
+
+
+@app.post("/api/projects/{pid}/text/{stage}/versions/{n}/restore")
+def restore_version(pid: str, stage: str, n: int):
+    p = _project(pid)
+    _versioned(stage)
+    p.commit_working(stage, label="before restoring")
+    v = p.add_version(stage, p.read_version(stage, n), author="human", label=f"restored v{n:03d}")
+    return {"version": v}
+
+
+@app.get("/api/projects/{pid}/text/{stage}/diff")
+def diff_versions(pid: str, stage: str, a: int, b: str = "working"):
+    p = _project(pid)
+    _versioned(stage)
+    old = p.read_version(stage, a)
+    new = p.working_text(stage) if b == "working" else p.read_version(stage, int(b))
+    return {"hunks": diffing.diff(old, new), "a": a, "b": b}
+
+
+# ----- notes and questions ------------------------------------------------
+
+class NoteIn(BaseModel):
+    stage: str
+    kind: str = "note"
+    text: str
+    start: int
+    end: int
+
+
+@app.post("/api/projects/{pid}/notes")
+def add_note(pid: str, body: NoteIn):
+    p = _project(pid)
+    if body.kind not in ("note", "question"):
+        raise HTTPException(400, "unknown kind")
+    text = p.working_text(_versioned(body.stage))
+    note = p.add_note(body.stage, body.kind, body.text, anchors.make(text, body.start, body.end))
+    return note
+
+
+@app.patch("/api/projects/{pid}/notes/{nid}")
+def patch_note(pid: str, nid: str, body: dict):
+    return _project(pid).update_note(nid, body)
+
+
+@app.delete("/api/projects/{pid}/notes/{nid}")
+def delete_note(pid: str, nid: str):
+    _project(pid).delete_note(nid)
+    return {"ok": True}
+
+
+# ----- the source's pages -------------------------------------------------
+
+@app.get("/api/projects/{pid}/pages")
+def get_pages(pid: str):
+    p = _project(pid)
+    return pages.info(p.source_path, pipeline.sidecar(p))
+
+
+@app.get("/api/projects/{pid}/pages/{pos}.png")
+def get_page(pid: str, pos: int, w: int = 900):
+    p = _project(pid)
+    return FileResponse(pages.render(p.source_path, pos, w, pid), media_type="image/png",
+                        headers={"Cache-Control": "max-age=3600"})
+
+
+@app.get("/api/projects/{pid}/layout")
+def get_layout(pid: str):
+    p = _project(pid)
+    text = p.working_text("master")
+    if not text:
+        return []
+    return pages.layout(p.source_path, text, pipeline.sidecar(p),
+                        p.data["working"].get("master", {}).get("sha", ""))
+
+
+# ----- runs ---------------------------------------------------------------
+
+@app.post("/api/projects/{pid}/scriptor")
+def run_scriptor(pid: str):
+    p = _project(pid)
+    try:
+        job = jobs.start("scriptor", pid, lambda j: pipeline.scriptor_run(p, j))
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+    return job.public()
+
+
+class Pages(BaseModel):
+    pages: list[str] | None = None
+    scope: str = "pages"            # pages | findings | all
+
+
+def _correction_pages(p: Project, body: Pages) -> list[str]:
+    text = p.working_text("master")
+    labels = correction.page_labels(text)
+    if body.scope == "all":
+        return labels
+    if body.scope == "findings":
+        side = pipeline.sidecar(p)
+        hit = {anchors.page_at(text, f["start"]) for f in checks.check(text, side)}
+        return [lab for lab in labels if lab in hit]
+    return [lab for lab in (body.pages or []) if lab in labels]
+
+
+@app.post("/api/projects/{pid}/correction/estimate")
+def correction_estimate(pid: str, body: Pages):
+    p = _project(pid)
+    labels = _correction_pages(p, body)
+    return {**correction.estimate(p, labels), "labels": labels}
+
+
+@app.post("/api/projects/{pid}/correction")
+def run_correction(pid: str, body: Pages):
+    p = _project(pid)
+    labels = _correction_pages(p, body)
+    if not labels:
+        raise HTTPException(400, "no pages to correct")
+    p.commit_working("master", label="before page correction")
+    try:
+        job = jobs.start("correction", pid, lambda j: correction.run(p, labels, j))
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+    return job.public()
+
+
+@app.get("/api/projects/{pid}/proposals/{prop}")
+def get_proposal(pid: str, prop: str):
+    return correction.review(_project(pid), prop)
+
+
+class Accept(BaseModel):
+    accept: list[int]
+
+
+@app.post("/api/projects/{pid}/proposals/{prop}/apply")
+def apply_proposal(pid: str, prop: str, body: Accept):
+    return correction.apply(_project(pid), prop, body.accept)
+
+
+@app.post("/api/projects/{pid}/proposals/{prop}/discard")
+def discard_proposal(pid: str, prop: str):
+    correction.discard(_project(pid), prop)
+    return {"ok": True}
+
+
+# ----- jobs ---------------------------------------------------------------
+
+@app.get("/api/jobs/{jid}")
+def get_job(jid: str):
+    j = jobs.get(jid)
+    if not j:
+        raise HTTPException(404, "no such job")
+    return {**j.public(), "log": j.events[-200:]}
+
+
+@app.post("/api/jobs/{jid}/cancel")
+def cancel_job(jid: str):
+    j = jobs.get(jid)
+    if not j:
+        raise HTTPException(404, "no such job")
+    j.cancel()
+    return j.public()
+
+
+@app.get("/api/jobs/{jid}/events")
+async def job_events(jid: str, request: Request):
+    j = jobs.get(jid)
+    if not j:
+        raise HTTPException(404, "no such job")
+
+    async def stream():
+        i = 0
+        while True:
+            if await request.is_disconnected():
+                return
+            while i < len(j.events):
+                yield f"data: {json.dumps(j.events[i], ensure_ascii=False)}\n\n"
+                i += 1
+            if j.status != "running":
+                yield f"event: end\ndata: {json.dumps(j.public(), ensure_ascii=False)}\n\n"
+                return
+            await asyncio.sleep(0.3)
+
+    return StreamingResponse(stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache"})

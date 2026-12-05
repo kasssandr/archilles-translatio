@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Translatio</title>
+<link rel="stylesheet" href="/static/styles.css">
+<script>
+  // Theme before first paint, so a dark system shows no white flash.
+  (function () {
+    var t = localStorage.getItem("translatio.theme") || "system";
+    if (t === "system") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    document.documentElement.dataset.theme = t;
+  })();
+</script>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="#/">Translatio</a>
+  <div class="crumb" id="crumb"></div>
+  <nav class="stagebar" id="stagebar"></nav>
+  <div class="topbar-tools">
+    <select id="ui-lang" aria-label="Language"><option value="en">EN</option><option value="de">DE</option></select>
+    <button class="icon" id="theme-btn" title="Theme" aria-label="Theme">◐</button>
+    <a class="icon" href="#/settings" id="settings-link" title="Settings" aria-label="Settings">⚙</a>
+  </div>
+</header>
+<main id="main"></main>
+<section class="drawer" id="drawer" hidden>
+  <header><strong id="drawer-title"></strong><span class="spacer"></span>
+    <button id="drawer-cancel" class="ghost"></button><button id="drawer-close" class="icon" aria-label="Close">×</button></header>
+  <pre id="drawer-log"></pre>
+</section>
+<div class="modal-back" id="modal" hidden><div class="modal" id="modal-body"></div></div>
+<div class="toast" id="toast" hidden></div>
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>
