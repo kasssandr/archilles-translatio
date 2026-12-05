@@ -95,21 +95,41 @@ h2 { font-size: 15px; font-weight: 600; margin: 24px 0 10px; }
 .actions { display: flex; gap: 8px; align-items: center; margin-top: 18px; }
 
 /* the review: pages | editor | side panel */
-.review { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(360px, 1.15fr) 300px; height: 100%; }
-.review.no-side { grid-template-columns: minmax(280px, 1fr) minmax(360px, 1.15fr) 0; }
+.review { display: flex; height: 100%; --left-w: 44%; }
+.review > .pane { min-width: 0; }
+.review > .left { flex: 0 0 var(--left-w); }
+.review > .middle { flex: 1 1 0; min-width: 320px; }
+.review > .side { flex: 0 0 300px; }
+.review.no-side > .side, .review.side-hidden > .side { display: none; }
+.review.pdf-hidden > .left, .review.pdf-hidden > .splitter { display: none; }
+.review .show-pdf, .review .show-side { display: none; }
+.review.pdf-hidden .show-pdf, .review.side-hidden:not(.no-side) .show-side { display: inline-block; }
+.splitter { flex: 0 0 6px; cursor: col-resize; background: var(--panel-2); border-right: 1px solid var(--line);
+            touch-action: none; }
+.splitter:hover, .review.dragging .splitter { background: var(--accent); opacity: .6; }
+.review.dragging { cursor: col-resize; user-select: none; }
+.review.dragging iframe, .review.dragging img { pointer-events: none; }
+.review > .left { border-right: none; }
+.zoom { display: inline-flex; align-items: center; gap: 0; margin-left: 4px; }
+.zoom .icon { padding: 2px 6px; font-size: 15px; }
+.zoom .ghost { padding: 2px 6px; font-size: 12px; }
+.zoom-label { min-width: 42px; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tabs button { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tabs button.fold { flex: 0 0 30px; }
 .pane { min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); }
-.pane-head { display: flex; align-items: center; gap: 6px; padding: 6px 10px; height: 40px; flex: none;
+.pane-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 6px 10px; min-height: 40px; flex: none;
              border-bottom: 1px solid var(--line); background: var(--panel); font-size: 13px; }
-.pane-head .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pane-head .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 60px; flex: 1 1 0; }
+.pane-head .status { white-space: nowrap; }
 .pane-head button { padding: 3px 10px; font-size: 13px; white-space: nowrap; }
 .pane-head label { white-space: nowrap; display: flex; align-items: center; gap: 4px; }
-.pages { flex: 1; overflow: auto; background: var(--panel-2); padding: 12px; }
+.pages { flex: 1; overflow: auto; background: var(--panel-2); padding: 12px 40px 12px 12px; position: relative; }
 .pages figure { margin: 0 auto 12px; position: relative; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.18); }
 :root[data-theme="dark"] .pages figure img { filter: brightness(.88) contrast(1.05); }
 .pages img { display: block; width: 100%; height: 100%; }
 .pages figcaption { position: absolute; top: 4px; right: -2px; transform: translateX(100%); padding-left: 6px;
                     font-size: 11px; color: var(--muted); }
-.pages .marker { position: absolute; left: -8px; width: 4px; height: 26px; border-radius: 2px; background: var(--accent);
+.pages .marker { position: absolute; left: 3px; width: 4px; height: 26px; border-radius: 2px; background: var(--accent);
                  opacity: .7; transition: top .12s; pointer-events: none; }
 .editor-wrap { flex: 1; min-height: 0; background: var(--panel); }
 .side { min-height: 0; display: flex; flex-direction: column; background: var(--panel); border-right: none; }
@@ -137,6 +157,7 @@ h2 { font-size: 15px; font-weight: 600; margin: 24px 0 10px; }
 .cm-editor .cm-scroller { font-family: var(--font); line-height: 1.6; padding: 0 4px; }
 .cm-editor .cm-content { max-width: 46em; padding: 18px 22px 40vh; caret-color: var(--text); }
 .cm-editor.cm-focused { outline: none; }
+.cm-editor .cm-cursor, .cm-editor .cm-dropCursor { border-left: 2px solid var(--text); }
 .cm-editor .cm-selectionBackground, .cm-editor.cm-focused .cm-selectionBackground { background: var(--note-bg) !important; }
 .cm-editor .cm-activeLine { background: transparent; }
 .t-page { font-family: var(--mono); font-size: 11px; background: var(--mark-bg); color: var(--muted);

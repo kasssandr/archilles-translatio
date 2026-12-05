@@ -92,3 +92,67 @@ def test_review_note_and_proposal(server, client, env, engine):
         page.wait_for_selector(".item.question")
         browser.close()
         assert errors == []
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_typing_zoom_divider_and_hiding(server, client, env, engine):
+    pdf = make_pdf(env / "s.pdf")
+    pid = client.post("/api/projects", files={"file": ("Sample.pdf", pdf.read_bytes())},
+                      data={"meta": "{}"}).json()["id"]
+    wait(client, client.post(f"/api/projects/{pid}/scriptor").json()["id"])
+
+    with pw_api.sync_playwright() as pw:
+        try:
+            browser = getattr(pw, engine).launch()
+        except Exception as e:
+            pytest.skip(f"{engine} not available: {e}")
+        page = browser.new_page(viewport={"width": 1400, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("localStorage.setItem('translatio.lang','en')")
+        page.goto(f"{server}/#/p/{pid}/master")
+        page.wait_for_selector(".cm-content")
+
+        # typing straight into the text is saved
+        page.locator(".cm-content").click()
+        page.evaluate("""() => { const v = document.querySelector('.editor-wrap').cmEditorView;
+                                 v.dispatch({selection: {anchor: v.state.doc.length}}); }""")
+        page.keyboard.type(" Typed by hand.")
+        page.wait_for_function("() => document.querySelector('.middle .pane-head').innerText.includes('saved')"
+                               " && !document.querySelector('.middle .pane-head').innerText.includes('unsaved')")
+        assert client.get(f"/api/projects/{pid}/text/master").json()["text"].rstrip().endswith("Typed by hand.")
+
+        # zoom makes the pages wider than the pane
+        fig = page.locator(".pages figure").first
+        w0 = fig.bounding_box()["width"]
+        page.get_by_role("button", name="Zoom in (Ctrl + wheel)").click()
+        page.get_by_role("button", name="Zoom in (Ctrl + wheel)").click()
+        assert fig.bounding_box()["width"] > w0 * 1.4
+        page.get_by_role("button", name="Fit", exact=True).click()
+        assert abs(fig.bounding_box()["width"] - w0) < 2
+
+        # the divider moves
+        left0 = page.locator(".pane.left").bounding_box()["width"]
+        sp = page.locator(".splitter").bounding_box()
+        page.mouse.move(sp["x"] + 3, sp["y"] + 200)
+        page.mouse.down()
+        page.mouse.move(sp["x"] - 200, sp["y"] + 200, steps=5)
+        page.mouse.up()
+        assert page.locator(".pane.left").bounding_box()["width"] < left0 - 150
+
+        # the PDF hides and comes back; the choice survives a reload
+        page.locator(".pane.left .pane-head button").first.click()
+        assert not page.locator(".pane.left").is_visible()
+        page.reload()
+        page.wait_for_selector(".cm-content")
+        assert not page.locator(".pane.left").is_visible()
+        page.locator(".show-pdf").click()
+        assert page.locator(".pane.left").is_visible()
+
+        # the side panel folds and comes back
+        page.locator(".tabs .fold").click()
+        assert not page.locator(".pane.side").is_visible()
+        page.locator(".show-side").click()
+        assert page.locator(".pane.side").is_visible()
+        browser.close()
+        assert errors == []

@@ -151,31 +151,96 @@ async function masterView(p) {
 
   const pagesBox = h("div", { class: "pages" });
   const counts = h("span", { class: "stat" });
-  const pagesHead = h("div", { class: "pane-head" }, h("span", { class: "title" }, p.source.file), h("span", { class: "spacer" }),
-    counts, h("span", { class: "small", id: "page-ind" }));
-  const left = h("section", { class: "pane" }, pagesHead, pagesBox);
-  const edWrap = h("div", { class: "editor-wrap" });
-  const status = h("span", { class: "small muted" });
+  const zoomLabel = h("span", { class: "small zoom-label" });
   const coupleBox = h("input", { type: "checkbox", checked: true });
-  const headBtns = h("div", { class: "pane-head" }, status, h("span", { class: "spacer" }));
-  const middle = h("section", { class: "pane" }, headBtns, edWrap);
+  const pagesHead = h("div", { class: "pane-head" },
+    h("button", { class: "icon", title: t("pdf_hide"), "aria-label": t("pdf_hide"), onclick: () => setPdf(false) }, "⟨"),
+    h("span", { class: "title", title: p.source.file }, p.source.file),
+    counts, h("span", { class: "small", id: "page-ind" }),
+    h("label", { class: "small muted", title: t("couple_title") }, coupleBox, " ", t("couple")),
+    h("span", { class: "zoom" },
+      h("button", { class: "icon", title: t("zoom_out"), "aria-label": t("zoom_out"), onclick: () => zoomBy(-1) }, "−"),
+      zoomLabel,
+      h("button", { class: "icon", title: t("zoom_in"), "aria-label": t("zoom_in"), onclick: () => zoomBy(1) }, "+"),
+      h("button", { class: "ghost small", title: t("zoom_fit_title"), onclick: () => setZoom(1) }, t("zoom_fit"))));
+  const left = h("section", { class: "pane left" }, pagesHead, pagesBox);
+  const splitter = h("div", { class: "splitter", title: t("splitter"), role: "separator", "aria-orientation": "vertical" });
+  const edWrap = h("div", { class: "editor-wrap" });
+  const status = h("span", { class: "small muted status", title: t("edit_hint") });
+  const showPdfBtn = h("button", { class: "show-pdf", title: t("pdf_show"), onclick: () => setPdf(true) }, "⟩ PDF");
+  const showSideBtn = h("button", { class: "show-side", title: t("side_show"), onclick: () => setSide(true) }, t("side_short") + " ⟨");
+  const headBtns = h("div", { class: "pane-head" }, showPdfBtn);
+  const middle = h("section", { class: "pane middle" }, headBtns, edWrap);
   const tabsBar = h("div", { class: "tabs" });
   const sideBody = h("div", { class: "side-body" });
   const side = h("section", { class: "pane side" }, tabsBar, sideBody);
-  const grid = h("div", { class: "review" }, left, middle, side);
+  const grid = h("div", { class: "review" }, left, splitter, middle, side);
   main.append(grid);
 
-  // pages on the left
+  // the layout: the PDF can be hidden, the divider dragged, the side panel folded
+  const pref = (k, d) => { const v = localStorage.getItem("translatio." + k); return v === null ? d : JSON.parse(v); };
+  const keep = (k, v) => localStorage.setItem("translatio." + k, JSON.stringify(v));
+  let resync = () => {};   // set once the editor stands
+  function setPdf(on) { grid.classList.toggle("pdf-hidden", !on); keep("pdf", on); if (on) requestAnimationFrame(() => { sizePages(); resync(); }); }
+  function setSide(on) { grid.classList.toggle("side-hidden", !on); keep("side", on); }
+  function setLeftWidth(frac) {
+    frac = Math.min(0.75, Math.max(0.15, frac));
+    grid.style.setProperty("--left-w", `${(frac * 100).toFixed(2)}%`);
+    return frac;
+  }
+  setLeftWidth(pref("leftWidth", 0.44));
+  splitter.addEventListener("pointerdown", (ev) => {
+    ev.preventDefault();
+    splitter.setPointerCapture(ev.pointerId);
+    grid.classList.add("dragging");
+    const box = grid.getBoundingClientRect();
+    const move = (e) => setLeftWidth((e.clientX - box.left) / box.width);
+    const up = (e) => {
+      splitter.releasePointerCapture(ev.pointerId);
+      splitter.removeEventListener("pointermove", move); splitter.removeEventListener("pointerup", up);
+      grid.classList.remove("dragging");
+      keep("leftWidth", setLeftWidth((e.clientX - box.left) / box.width));
+      resync();
+    };
+    splitter.addEventListener("pointermove", move); splitter.addEventListener("pointerup", up);
+  });
+  splitter.addEventListener("dblclick", () => { keep("leftWidth", setLeftWidth(0.44)); });
+
+  // pages on the left, zoomable
   const figs = [];
   const labelOf = (pos) => info.labels[String(pos)];
+  const ZOOMS = [0.5, 0.67, 0.8, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+  let zoom = pref("zoom", 1);
   function sizePages() {
-    const w = Math.max(160, pagesBox.clientWidth - 24 - 40);
+    const w = Math.max(160, (pagesBox.clientWidth - 52) * zoom);
     figs.forEach((f, i) => { const [pw, ph] = info.sizes[i]; f.style.width = `${w}px`; f.style.height = `${Math.round(w * ph / pw)}px`; });
+    zoomLabel.textContent = `${Math.round(zoom * 100)} %`;
+    // Sharper images where a page is now drawn larger than it was rendered.
+    for (const f of figs) {
+      const img = f.firstChild;
+      if (img.src && need(f) > +img.dataset.w) load(img, f);
+    }
   }
+  const need = (f) => Math.min(2400, Math.ceil(f.clientWidth * devicePixelRatio / 200) * 200);
+  function load(img, f) { const w = need(f); img.dataset.w = w; img.src = `/api/projects/${pid}/pages/${img.dataset.pos}.png?w=${w}`; }
+  function setZoom(z) {
+    const rel = (pagesBox.scrollTop + pagesBox.clientHeight * 0.3) / Math.max(1, pagesBox.scrollHeight);
+    const relX = (pagesBox.scrollLeft + pagesBox.clientWidth / 2) / Math.max(1, pagesBox.scrollWidth);
+    zoom = Math.min(3, Math.max(0.5, z)); keep("zoom", zoom);
+    sizePages();
+    pagesBox.scrollTop = rel * pagesBox.scrollHeight - pagesBox.clientHeight * 0.3;
+    pagesBox.scrollLeft = relX * pagesBox.scrollWidth - pagesBox.clientWidth / 2;
+  }
+  function zoomBy(dir) {
+    const i = ZOOMS.findIndex((z) => z >= zoom - 1e-6);
+    const next = dir > 0 ? ZOOMS[Math.min(ZOOMS.length - 1, (ZOOMS[i] > zoom + 1e-6 ? i : i + 1))] : ZOOMS[Math.max(0, i - 1)];
+    setZoom(next);
+  }
+  pagesBox.addEventListener("wheel", (e) => { if (e.ctrlKey || e.metaKey) { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1 : -1); } }, { passive: false });
   const io = new IntersectionObserver((entries) => {
     for (const e of entries) if (e.isIntersecting) {
       const img = e.target.querySelector("img");
-      if (!img.src) { const w = Math.ceil(e.target.clientWidth * devicePixelRatio / 100) * 100; img.src = `/api/projects/${pid}/pages/${img.dataset.pos}.png?w=${w}`; }
+      if (!img.src) load(img, e.target);
     }
   }, { root: pagesBox, rootMargin: "800px 0px" });
   for (let i = 1; i <= info.count; i++) {
@@ -185,6 +250,7 @@ async function masterView(p) {
   }
   const marker = h("div", { class: "marker" });
   pagesBox.append(marker);
+  setPdf(pref("pdf", true)); setSide(pref("side", true));
   sizePages();
   const ro = new ResizeObserver(() => { sizePages(); }); ro.observe(pagesBox);
 
@@ -206,7 +272,7 @@ async function masterView(p) {
     onBubble: (id) => { const n = notes.find((x) => x.id === id); showTab(n ? "notes" : "findings", id); },
     onScroll: () => syncFrom("editor"),
   });
-  status.textContent = t("all_saved");
+  status.textContent = t("edit_hint_short");
 
   function pageLabelAt(text, pos) {
     const re = /\[p\. ([^\]\n]+)\]/g; let m, lab = null;
@@ -259,7 +325,7 @@ async function masterView(p) {
   const edH = (off) => ed.view.lineBlockAt(Math.min(off, ed.view.state.doc.length)).top;
   function parIndex(pred) { let lo = 0, hi = layout.length - 1, k = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (pred(layout[m])) { k = m; lo = m + 1; } else hi = m - 1; } return k; }
   function syncFrom(src) {
-    if (!layout.length) return;
+    if (!layout.length || grid.classList.contains("pdf-hidden")) return;
     const now = performance.now();
     if (now < lockUntil && lockBy !== src) return;
     const sv = ed.view.scrollDOM, rE = sv.clientHeight * 0.3, rL = pagesBox.clientHeight * 0.3;
@@ -288,14 +354,16 @@ async function masterView(p) {
     }
   }
   pagesBox.addEventListener("scroll", () => syncFrom("pages"), { passive: true });
+  resync = () => syncFrom("editor");
 
   // buttons
   headBtns.append(
-    h("label", { class: "small muted", title: "Scroll both sides together" }, coupleBox, " ", t("couple")),
     h("button", { onclick: addNote }, t("note_add")),
     h("button", { onclick: correctionDialog }, t("correction")),
     h("button", { onclick: holdVersion, title: t("hold_version") }, t("hold_version")),
-    h("button", { class: "primary", onclick: closeMaster }, t("close_short")));
+    h("span", { class: "spacer" }), status,
+    h("button", { class: "primary", onclick: closeMaster }, t("close_short")),
+    showSideBtn);
 
   async function holdVersion() {
     try {
@@ -445,6 +513,7 @@ async function masterView(p) {
     const openNotes = notes.filter((n) => n.status === "open").length;
     for (const [k, label, count] of [["findings", t("tab_findings"), findings.length], ["notes", t("tab_notes"), openNotes], ["versions", t("tab_versions"), versions.length]])
       tabsBar.append(h("button", { class: tab === k ? "on" : "", onclick: () => showTab(k) }, label, h("span", { class: "badge" }, count)));
+    tabsBar.append(h("button", { class: "fold", title: t("side_hide"), "aria-label": t("side_hide"), onclick: () => setSide(false) }, "⟩"));
     sideBody.innerHTML = "";
     const text = ed.text();
     if (tab === "findings") {
