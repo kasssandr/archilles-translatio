@@ -71,32 +71,48 @@ def layout(pdf: Path, text: str, sidecar: Path | None, key: str) -> list[dict]:
         return _layout_cache[cache_key]
     labels = label_map(sidecar)
     out: list[dict] = []
+    front = re.match(r"^---\n.*?\n---\n", text, re.S)
+    body_start = front.end() if front else 0
+
+    def find(page, par):
+        for snip in _snippets(par):
+            hits = page.search_for(snip)
+            if hits:
+                return hits[0].y0 / (page.rect.height or 1)
+        return None
+
     with pymupdf.open(pdf) as doc:
-        spans = anchors.page_spans(text)
-        last_pos = 1
-        for label, s, e in spans:
+        cur = 1
+        for label, s, e in anchors.page_spans(text):
             pos = labels.get(label) if label is not None else None
-            if pos is None:
-                pos = last_pos if label is None else (int(label) if label.isdigit() and
-                                                      int(label) <= len(doc) else last_pos)
-            last_pos = pos
-            page = doc[pos - 1]
-            h = page.rect.height or 1
-            seg = text[s:e]
+            if pos is None and label is not None and label.isdigit() and int(label) <= len(doc):
+                pos = int(label)
+            seg_start = max(s, body_start)
+            seg = text[seg_start:e]
             for m in re.finditer(r"[^\n]+", seg):
                 par = m.group(0)
-                if anchors.PAGE_MARK.fullmatch(par.strip()) or par.startswith("[^") or par.startswith("---"):
+                if anchors.PAGE_MARK.fullmatch(par.strip()) or par.startswith("[^") \
+                        or anchors.PAGE_MARK.sub("", par).strip() == "":
                     continue
-                y = None
-                for snip in _snippets(par):
-                    hits = page.search_for(snip)
-                    if hits:
-                        y = hits[0].y0 / h
-                        break
-                found = y is not None
-                if not found:
-                    y = (m.start() / max(1, len(seg))) * 0.9 + 0.05
-                out.append({"offset": s + m.start(), "pos": pos, "y": round(y, 4), "found": found})
+                if pos is not None:
+                    # The page is known from its mark: search there only.
+                    y = find(doc[pos - 1], par)
+                    found, at = y is not None, pos
+                    if not found:
+                        y = (m.start() / max(1, len(seg))) * 0.9 + 0.05
+                else:
+                    # No page mark (slides, unnumbered prints, text before the
+                    # first mark): search forward from the last page found.
+                    found, at, y = False, cur, None
+                    for q in range(cur, min(cur + 4, len(doc)) + 1):
+                        y = find(doc[q - 1], par)
+                        if y is not None:
+                            found, at = True, q
+                            break
+                    if not found:
+                        y = out[-1]["y"] if out and out[-1]["pos"] == cur else 0.05
+                cur = at
+                out.append({"offset": seg_start + m.start(), "pos": at, "y": round(y, 4), "found": found})
     # Heights found out of order (a heading searched on the wrong line) are
     # smoothed: on one page a later paragraph stands no higher than an earlier.
     for a, b in zip(out, out[1:]):
