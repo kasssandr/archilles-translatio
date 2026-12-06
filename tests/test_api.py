@@ -130,3 +130,63 @@ def test_a_new_scriptor_run_holds_unsaved_edits_first(client, env):
 def test_the_interface_is_revalidated_on_every_load(client):
     for path in ("/", "/static/app.js", "/static/editor.js"):
         assert client.get(path).headers["cache-control"] == "no-cache"
+
+
+def test_template_stage_passages_names_and_briefing(client, env, monkeypatch):
+    from translatio import models
+    pid = _new_project(client, env)
+    wait(client, client.post(f"/api/projects/{pid}/scriptor").json()["id"])
+    t = client.get(f"/api/projects/{pid}/text/master").json()
+    text = t["text"].replace("old temple", "old temple (templum Domini) of Johanan", 1)
+    client.put(f"/api/projects/{pid}/text/master", json={"text": text, "sha": t["sha"]})
+    client.post(f"/api/projects/{pid}/stages/master/close", json={"next": "template"})
+
+    # the first version: Scriptor's translation profile of the closed master
+    v = client.post(f"/api/projects/{pid}/template/prepare").json()["version"]
+    assert v == 1
+    tpl = client.get(f"/api/projects/{pid}/text/template").json()
+    assert "templum Domini" in tpl["text"] and tpl["versions"][0]["master"] == 2
+
+    def fake(provider, conf, model, system, parts, **kw):
+        assert "into German" in system or "German" in system
+        body = parts[-1]["text"]
+        out = {"passages": [], "names": []}
+        if "templum Domini" in body:
+            out["passages"].append({"quote": "templum Domini", "lang": "la", "translation": "Tempel des Herrn"})
+            out["passages"].append({"quote": "not in the text", "lang": "la", "translation": "x"})
+            out["names"].append({"name": "Johanan", "form": "Jochanan", "kind": "person"})
+        return models.Reply(json.dumps(out), 100, 20)
+
+    monkeypatch.setattr(models, "complete", fake)
+    est = client.post(f"/api/projects/{pid}/template/scan/estimate").json()
+    assert est["chunks"] >= 1 and est["tokens_in"] > 0
+    done = wait(client, client.post(f"/api/projects/{pid}/template/scan").json()["id"])
+    assert done["status"] == "done" and done["result"]["passages"] == 1 and done["result"]["names"] == 1
+    plan = client.get(f"/api/projects/{pid}/template/plan").json()
+    assert plan["label"] == "Übers." and plan["passages"][0]["lang"] == "la"
+
+    # apply: protected, translation beside it, briefing with the name
+    r = client.post(f"/api/projects/{pid}/template/apply").json()
+    assert r["version"] and r["applied"] == 1
+    tpl = client.get(f"/api/projects/{pid}/text/template").json()["text"]
+    assert "<dnt>templum Domini</dnt> <dnt>[Übers.: Tempel des Herrn]</dnt>" in tpl
+    brief = client.get(f"/api/projects/{pid}/template/briefing").json()["text"]
+    assert "Johanan -> Jochanan" in brief and "Target language: German" in brief
+
+    # Latin off: the passage stays protected, the translation goes; repeatable
+    plan["third"]["langs"] = {"la": False}
+    client.put(f"/api/projects/{pid}/template/plan", json=plan)
+    client.post(f"/api/projects/{pid}/template/apply")
+    tpl = client.get(f"/api/projects/{pid}/text/template").json()["text"]
+    assert "<dnt>templum Domini</dnt>" in tpl and "Tempel des Herrn" not in tpl
+    # an exception for this passage brings it back
+    plan["passages"][0]["override"] = True
+    client.put(f"/api/projects/{pid}/template/plan", json=plan)
+    client.post(f"/api/projects/{pid}/template/apply")
+    tpl = client.get(f"/api/projects/{pid}/text/template").json()["text"]
+    assert tpl.count("[Übers.: Tempel des Herrn]") == 1
+
+    # closing the stage writes the briefing into the project
+    client.post(f"/api/projects/{pid}/stages/template/close", json={"next": "translation"})
+    from translatio import settings
+    assert "Jochanan" in (settings.root() / pid / "template" / "briefing.md").read_text(encoding="utf-8")

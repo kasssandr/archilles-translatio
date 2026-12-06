@@ -225,3 +225,18 @@ h2 { font-size: 15px; font-weight: 600; margin: 24px 0 10px; }
 .placeholder { max-width: 640px; margin: 10vh auto; text-align: center; color: var(--muted); }
 .placeholder h1 { color: var(--text); }
 [dir="rtl"] { unicode-bidi: isolate; }
+
+/* stage 3: preparation panel */
+.prep h3 { font-size: 13px; font-weight: 600; margin: 18px 0 6px; }
+.prep .row { display: flex; gap: 6px; margin: 4px 0; }
+.prep label.check { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
+.prep label.check.indent { padding-left: 18px; }
+.prep .passage .where { display: flex; align-items: center; gap: 4px; }
+.prep .passage .quote { margin: 4px 0; cursor: pointer; }
+.prep .passage.off .quote, .prep .passage.off textarea { opacity: .5; }
+.prep textarea { width: 100%; font: inherit; font-size: 13px; }
+.prep .name-row { display: grid; grid-template-columns: 18px minmax(0, 1fr) 14px minmax(0, 1fr) auto; gap: 6px; align-items: center; margin: 3px 0; }
+.prep .name-row .name { cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prep .name-row input:not([type]) { width: 100%; padding: 2px 6px; }
+.prep .apply-bar { position: sticky; bottom: -8px; background: var(--panel); padding: 10px 0 8px; margin-top: 12px; border-top: 1px solid var(--line); }
+pre.briefing { white-space: pre-wrap; font: 12px/1.5 var(--mono); background: var(--panel); padding: 10px; border-radius: var(--radius); }

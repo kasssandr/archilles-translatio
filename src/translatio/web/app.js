@@ -98,7 +98,7 @@ async function projectView(id, stage) {
   if (!stage) stage = STAGES.find((s) => p.stages[s].status === "open") || "intake";
   setTop(p, stage);
   if (stage === "intake") return intakeView(p);
-  if (stage === "master") return masterView(p);
+  if (stage === "master" || stage === "template") return reviewView(p, stage);
   main.append(h("div", { class: "placeholder" }, h("h1", {}, t("stage_" + stage)),
     h("p", {}, t("not_built")), h("p", { class: "small" }, t("not_built_body"))));
 }
@@ -144,11 +144,11 @@ async function intakeView(p) {
         : h("button", { class: "primary", onclick: () => closeStageDialog(p, "intake") }, t("close_stage")))));
 }
 
-// ----- stage 2: master -------------------------------------------------------
+// ----- stages 2 and 3: master and template -----------------------------------
 
-async function masterView(p) {
+async function reviewView(p, stage) {
   const pid = p.id;
-  const [data, info] = await Promise.all([api.get(`/api/projects/${pid}/text/master`), api.get(`/api/projects/${pid}/pages`)]);
+  const [data, info] = await Promise.all([api.get(`/api/projects/${pid}/text/${stage}`), api.get(`/api/projects/${pid}/pages`)]);
   if (data.external) toast(t("held", { n: data.external }) + ` (${t("v_external")})`);
 
   const pagesBox = h("div", { class: "pages" });
@@ -262,10 +262,14 @@ async function masterView(p) {
   centre();
   const ro = new ResizeObserver(() => centre()); ro.observe(pagesBox);
 
-  // no master yet: the first Scriptor run
+  // no text yet: the first Scriptor run, or the template made from the master
   if (!data.versions.length) {
-    edWrap.append(h("div", { class: "placeholder" }, h("p", {}, t("first_run")),
-      h("button", { class: "primary", onclick: runScriptor }, t("run_scriptor"))));
+    edWrap.append(stage === "master"
+      ? h("div", { class: "placeholder" }, h("p", {}, t("first_run")),
+          h("button", { class: "primary", onclick: runScriptor }, t("run_scriptor")))
+      : h("div", { class: "placeholder" }, h("p", {}, t("first_template")),
+          h("p", { class: "small" }, t("first_template_body")),
+          h("button", { class: "primary", onclick: makeTemplate }, t("make_template"))));
     grid.classList.add("no-side");
     cleanup = () => { io.disconnect(); ro.disconnect(); };
     return;
@@ -304,7 +308,7 @@ async function masterView(p) {
     if (saving) { await saving; if (!dirty) return; }
     const text = ed.text();
     dirty = false; status.textContent = t("saving");
-    saving = api.put(`/api/projects/${pid}/text/master`, { text, sha }).then((r) => {
+    saving = api.put(`/api/projects/${pid}/text/${stage}`, { text, sha }).then((r) => {
       sha = r.sha;
       if (ed.text() === text) { findings = r.findings; notes = r.notes; ed.setItems(items()); renderTab(); refreshCounts(r.counts); }
       status.textContent = dirty ? t("unsaved") : t("all_saved");
@@ -316,7 +320,7 @@ async function masterView(p) {
   }
   async function flush() { clearTimeout(saveTimer); await save(); if (saving) await saving; }
   async function reload() {
-    const d = await api.get(`/api/projects/${pid}/text/master`);
+    const d = await api.get(`/api/projects/${pid}/text/${stage}`);
     sha = d.sha; findings = d.findings; notes = d.notes; versions = d.versions;
     if (d.text !== ed.text()) ed.setDoc(d.text);
     dirty = false; status.textContent = t("all_saved");
@@ -327,7 +331,7 @@ async function masterView(p) {
   window.addEventListener("focus", onFocus);
 
   // coupled scrolling
-  async function loadLayout() { try { layout = await api.get(`/api/projects/${pid}/layout`); } catch (e) { layout = []; } }
+  async function loadLayout() { try { layout = await api.get(`/api/projects/${pid}/layout?stage=${stage}`); } catch (e) { layout = []; } }
   loadLayout();
   let lockUntil = 0, lockBy = "";
   const leftY = (par) => { const f = figs[par.pos - 1]; return f ? f.offsetTop + par.y * f.offsetHeight : 0; };
@@ -368,16 +372,16 @@ async function masterView(p) {
   // buttons
   headBtns.append(
     h("button", { onclick: addNote, title: keysFor(t("note_key")) }, t("note_add")),
-    h("button", { onclick: correctionDialog }, t("correction")),
+    stage === "master" ? h("button", { onclick: correctionDialog }, t("correction")) : null,
     h("button", { onclick: holdVersion, title: t("hold_version") }, t("hold_version")),
     h("span", { class: "spacer" }), status,
-    h("button", { class: "primary", onclick: closeMaster }, t("close_short")),
+    h("button", { class: "primary", onclick: closeThisStage }, t("close_short")),
     showSideBtn);
 
   async function holdVersion() {
     try {
       await flush();
-      const r = await api.post(`/api/projects/${pid}/text/master/commit`, { label: "" });
+      const r = await api.post(`/api/projects/${pid}/text/${stage}/commit`, { label: "" });
       versions = r.versions; renderTab();
       toast(r.version ? t("held", { n: r.version }) : t("nothing_to_hold"));
     } catch (e) { fail(e); }
@@ -399,7 +403,7 @@ async function masterView(p) {
           await flush();
           const cur = ed.text(); let s = from, e = to;
           if (cur.slice(s, e) !== quote) { const i = cur.indexOf(quote); if (i >= 0) { s = i; e = i + quote.length; } }
-          await api.post(`/api/projects/${pid}/notes`, { stage: "master", text: ta.value.trim(), start: s, end: e });
+          await api.post(`/api/projects/${pid}/notes`, { stage, text: ta.value.trim(), start: s, end: e });
           close(); await reload(); showTab("notes");
         } catch (err) { fail(err); }
       } }, t("save")), h("button", { onclick: close }, t("cancel")))));
@@ -487,8 +491,8 @@ async function masterView(p) {
 
   async function compareView(n) {
     await flush();
-    const d = await api.get(`/api/projects/${pid}/text/master/diff?a=${n}&b=working`);
-    const old = (await api.get(`/api/projects/${pid}/text/master/versions/${n}`)).text;
+    const d = await api.get(`/api/projects/${pid}/text/${stage}/diff?a=${n}&b=working`);
+    const old = (await api.get(`/api/projects/${pid}/text/${stage}/versions/${n}`)).text;
     modal((close) => h("div", {},
       h("h2", {}, t("compare_title", { a: String(n).padStart(3, "0"), b: t("working") })),
       d.hunks.length ? h("div", { class: "hunks" }, d.hunks.map((hk) => h("div", { class: "hunk" }, h("span", {}), h("div", {},
@@ -497,22 +501,27 @@ async function masterView(p) {
           hk.old ? h("del", {}, hk.old) : null, hk.new ? h("ins", {}, hk.new) : null,
           h("span", { class: "muted" }, old.slice(hk.a[1], hk.a[1] + 40) + "…")))))) : h("p", { class: "empty" }, t("no_changes")),
       h("div", { class: "actions" },
-        h("button", { onclick: async () => { try { await api.post(`/api/projects/${pid}/text/master/versions/${n}/restore`); close(); await reload(); } catch (e) { fail(e); } } }, `${t("restore")} v${String(n).padStart(3, "0")}`),
+        h("button", { onclick: async () => { try { await api.post(`/api/projects/${pid}/text/${stage}/versions/${n}/restore`); close(); await reload(); } catch (e) { fail(e); } } }, `${t("restore")} v${String(n).padStart(3, "0")}`),
         h("button", { class: "ghost", onclick: close }, t("close")))));
   }
 
-  async function closeMaster() {
+  async function closeThisStage() {
+    if (plan) await flushPlan();
     await flush();
     const open = { errors: findings.filter((f) => f.level === "error").length,
       questions: notes.filter((n) => n.kind === "question" && n.status === "open").length,
       notes: notes.filter((n) => n.kind === "note" && n.status === "open").length };
-    closeStageDialog(p, "master", open, flush);
+    closeStageDialog(p, stage, open, flush);
+  }
+
+  async function makeTemplate() {
+    try { await api.post(`/api/projects/${pid}/template/prepare`); await route(); } catch (e) { fail(e); }
   }
 
   async function runScriptor() {
     const go = async () => {
       try {
-        await flush();
+        if (data.versions.length) await flush();   // no editor yet before the first run
         const job = await api.post(`/api/projects/${pid}/scriptor`);
         const end = await follow(job, t("job_scriptor"));
         if (end.status === "done") {
@@ -529,18 +538,139 @@ async function masterView(p) {
         h("button", { onclick: close }, t("cancel")))));
   }
 
+  // stage 3: the decisions on third-language passages and names
+  let plan = null;
+  if (stage === "template") { try { plan = await api.get(`/api/projects/${pid}/template/plan`); } catch (e) { fail(e); } }
+  let planTimer = null;
+  function savePlan() {
+    clearTimeout(planTimer);
+    planTimer = setTimeout(() => api.put(`/api/projects/${pid}/template/plan`, plan).catch(fail), 400);
+  }
+  async function flushPlan() { if (planTimer) { clearTimeout(planTimer); planTimer = null; await api.put(`/api/projects/${pid}/template/plan`, plan); } }
+  const langName = (code) => { try { return new Intl.DisplayNames([getLang()], { type: "language" }).of(code) || code; } catch (_) { return code; } };
+  const langDefault = (lang) => (lang in plan.third.langs ? plan.third.langs[lang] : plan.third.all);
+  const wanted = (ps) => (ps.override != null ? ps.override : langDefault(ps.lang));
+
+  async function scanDialog() {
+    await flush();
+    let est;
+    try { est = await api.post(`/api/projects/${pid}/template/scan/estimate`); } catch (e) { return fail(e); }
+    modal((close) => h("div", {}, h("h2", {}, t("scan_title")),
+      h("p", {}, t("scan_body", { chunks: est.chunks, model: est.model, provider: est.provider, tin: fmt(est.tokens_in), tout: fmt(est.tokens_out) })),
+      h("p", { class: "muted" }, est.cost_usd != null ? t("estimate_cost", { cost: est.cost_usd }) : t("estimate_nocost")),
+      h("div", { class: "actions" },
+        h("button", { class: "primary", onclick: async () => {
+          close();
+          try {
+            const job = await api.post(`/api/projects/${pid}/template/scan`);
+            const end = await follow(job, t("job_scan"));
+            plan = await api.get(`/api/projects/${pid}/template/plan`);
+            if (end.status === "done") toast(t("scan_done", end.result));
+            showTab("prep");
+          } catch (e) { fail(e); }
+        } }, t("start")),
+        h("button", { onclick: close }, t("cancel")))));
+  }
+
+  async function applyPlan() {
+    try {
+      await flush(); await flushPlan();
+      const r = await api.post(`/api/projects/${pid}/template/apply`);
+      await reload();
+      toast(r.version ? t("applied_plan", { n: r.applied, v: r.version }) : t("nothing_to_hold"));
+      if (r.missing) toast(t("applied_missing", { n: r.missing }), true);
+    } catch (e) { fail(e); }
+  }
+
+  function renderPrep() {
+    const box = h("div", { class: "prep" });
+    if (!plan) return box;
+    if (plan.master_moved) box.append(h("div", { class: "item hint" }, t("master_moved"), " ",
+      h("button", { onclick: remakeTemplate }, t("remake_template"))));
+    box.append(h("div", { class: "row" }, h("button", { onclick: scanDialog }, t("scan"))),
+      plan.scanned ? h("div", { class: "small muted" }, t("scanned", { at: plan.scanned.at.slice(0, 16).replace("T", " "), model: plan.scanned.model })) : h("div", { class: "small muted" }, t("scan_hint")));
+
+    // third languages: all, per language, per passage
+    box.append(h("h3", {}, t("third_langs")));
+    const allBox = h("input", { type: "checkbox", checked: !!plan.third.all, onchange: () => {
+      plan.third.all = allBox.checked; plan.third.langs = {}; savePlan(); renderTab(); } });
+    box.append(h("label", { class: "check" }, allBox, " ", t("third_all")));
+    const langs = [...new Set(plan.passages.map((x) => x.lang))];
+    for (const lg of langs) {
+      const n = plan.passages.filter((x) => x.lang === lg).length;
+      const cb = h("input", { type: "checkbox", checked: !!langDefault(lg), onchange: () => {
+        plan.third.langs[lg] = cb.checked; savePlan(); renderTab(); } });
+      box.append(h("label", { class: "check indent" }, cb, " ", `${langName(lg)} (${n})`));
+    }
+    if (!plan.passages.length) box.append(h("p", { class: "small muted" }, t("no_passages")));
+    for (const ps of plan.passages) {
+      const cb = h("input", { type: "checkbox", checked: !!wanted(ps), onchange: () => {
+        ps.override = cb.checked === !!langDefault(ps.lang) ? null : cb.checked; savePlan(); renderTab(); } });
+      const ta = h("textarea", { rows: 2, value: ps.translation, oninput: () => { ps.translation = ta.value; savePlan(); } });
+      ta.value = ps.translation;
+      box.append(h("div", { class: `item passage ${wanted(ps) ? "" : "off"}`, id: `i-${ps.id}` },
+        h("div", { class: "where" }, cb, " ", langName(ps.lang), ps.override != null ? ` · ${t("exception")}` : "",
+          h("span", { class: "spacer" }),
+          h("button", { class: "ghost small", title: t("delete"), onclick: () => { plan.passages = plan.passages.filter((x) => x !== ps); savePlan(); renderTab(); } }, "×")),
+        h("div", { class: "quote", onclick: () => { const i = ed.text().indexOf(ps.quote); if (i >= 0) ed.reveal(i, i + ps.quote.length); } }, ps.quote),
+        h("div", { class: "small muted" }, `[${plan.label}: …]`), ta));
+    }
+
+    // names
+    box.append(h("h3", {}, t("names")));
+    if (!plan.names.length) box.append(h("p", { class: "small muted" }, t("no_names")));
+    for (const nm of plan.names) {
+      const keep = h("input", { type: "checkbox", checked: nm.keep !== false, onchange: () => { nm.keep = keep.checked; savePlan(); } });
+      const form = h("input", { value: nm.form, oninput: () => { nm.form = form.value; savePlan(); } });
+      box.append(h("div", { class: "name-row" }, keep,
+        h("span", { class: "name", title: nm.kind || "", onclick: () => { const i = ed.text().indexOf(nm.name); if (i >= 0) ed.reveal(i, i + nm.name.length); } }, nm.name),
+        h("span", { class: "muted" }, "→"), form));
+    }
+    const newName = h("input", { placeholder: t("name_in_text") }), newForm = h("input", { placeholder: t("name_form") });
+    box.append(h("div", { class: "name-row" }, h("span", {}), newName, h("span", { class: "muted" }, "→"), newForm,
+      h("button", { class: "small", onclick: () => {
+        if (!newName.value.trim() || !newForm.value.trim()) return;
+        plan.names.push({ id: Math.random().toString(16).slice(2, 10), name: newName.value.trim(), form: newForm.value.trim(), kind: "", keep: true });
+        savePlan(); renderTab(); } }, "+")));
+
+    // briefing
+    box.append(h("h3", {}, t("briefing")));
+    const extra = h("textarea", { rows: 3, placeholder: t("briefing_extra"), oninput: () => { plan.extra = extra.value; savePlan(); } });
+    extra.value = plan.extra || "";
+    box.append(extra, h("div", { class: "row" }, h("button", { class: "ghost", onclick: async () => {
+      await flushPlan();
+      const b = await api.get(`/api/projects/${pid}/template/briefing`);
+      modal((close) => h("div", {}, h("h2", {}, t("briefing")), h("pre", { class: "briefing" }, b.text),
+        h("div", { class: "actions" }, h("button", { onclick: close }, t("close")))));
+    } }, t("briefing_show"))));
+
+    box.append(h("div", { class: "apply-bar" }, h("button", { class: "primary", onclick: applyPlan }, t("apply_plan"))));
+    return box;
+  }
+
+  function remakeTemplate() {
+    modal((close) => h("div", {}, h("h2", {}, t("remake_template")), h("p", {}, t("remake_body")),
+      h("div", { class: "actions" },
+        h("button", { class: "primary", onclick: async () => { close(); await flush(); await makeTemplate(); } }, t("start")),
+        h("button", { onclick: close }, t("cancel")))));
+  }
+
   // side panel
-  let tab = "findings";
+  let tab = stage === "template" ? "prep" : "findings";
   function showTab(name, focusId) { tab = name; renderTab(focusId); }
   function renderTab(focusId) {
     tabsBar.innerHTML = "";
     const openNotes = notes.filter((n) => n.status === "open").length;
-    for (const [k, label, count] of [["findings", t("tab_findings"), findings.length], ["notes", t("tab_notes"), openNotes], ["versions", t("tab_versions"), versions.length]])
+    const tabList = [["findings", t("tab_findings"), findings.length], ["notes", t("tab_notes"), openNotes], ["versions", t("tab_versions"), versions.length]];
+    if (stage === "template") tabList.unshift(["prep", t("tab_prep"), plan ? plan.passages.length : 0]);
+    for (const [k, label, count] of tabList)
       tabsBar.append(h("button", { class: tab === k ? "on" : "", onclick: () => showTab(k) }, label, h("span", { class: "badge" }, count)));
     tabsBar.append(h("button", { class: "fold", title: t("side_hide"), "aria-label": t("side_hide"), onclick: () => setSide(false) }, "⟩"));
     sideBody.innerHTML = "";
     const text = ed.text();
-    if (tab === "findings") {
+    if (tab === "prep") {
+      sideBody.append(renderPrep());
+    } else if (tab === "findings") {
       if (!findings.length) sideBody.append(h("p", { class: "empty" }, t("no_findings")));
       for (const f of findings) sideBody.append(h("div", { class: `item ${f.level}`, id: `i-${f.id}`, onclick: () => ed.reveal(f.start, f.end) },
         h("div", { class: "where" }, t("page_short", { page: pageLabelAt(text, f.start) ?? t("line") })), finding(f)));
@@ -567,12 +697,14 @@ async function masterView(p) {
         h("div", { class: "where" }, `${v.created.slice(0, 16).replace("T", " ")} · ${t("v_" + v.author)}${v.model ? ` · ${v.model}` : ""}`),
         h("strong", {}, `v${String(v.n).padStart(3, "0")}`), " ", v.label,
         h("div", { class: "row" }, h("button", { onclick: () => compareView(v.n) }, t("compare")))));
-      sideBody.append(h("div", { class: "row", style: "margin-top:12px" }, h("button", { onclick: runScriptor }, t("run_scriptor_again"))));
+      sideBody.append(h("div", { class: "row", style: "margin-top:12px" }, stage === "master"
+        ? h("button", { onclick: runScriptor }, t("run_scriptor_again"))
+        : h("button", { onclick: remakeTemplate }, t("remake_template"))));
     }
     if (focusId) { const el = document.getElementById(`i-${focusId}`); if (el) { el.scrollIntoView({ block: "center" }); el.classList.add("n-flash"); } }
   }
   renderTab();
-  if (p.stages.master.status === "todo") api.post(`/api/projects/${pid}/stages/master/open`).catch(() => {});
+  if (p.stages[stage].status === "todo") api.post(`/api/projects/${pid}/stages/${stage}/open`).catch(() => {});
 
   cleanup = async () => {
     window.removeEventListener("focus", onFocus); io.disconnect(); ro.disconnect();

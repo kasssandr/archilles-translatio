@@ -193,3 +193,51 @@ def test_typing_zoom_divider_and_hiding(server, client, env, engine):
         assert page.locator(".pane.side").is_visible()
         browser.close()
         assert errors == []
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_template_stage(server, client, env, engine, monkeypatch):
+    from translatio import models
+    pdf = make_pdf(env / "s.pdf")
+    pid = client.post("/api/projects", files={"file": ("Sample.pdf", pdf.read_bytes())},
+                      data={"meta": json.dumps({"source_lang": "en", "target_lang": "de"})}).json()["id"]
+    wait(client, client.post(f"/api/projects/{pid}/scriptor").json()["id"])
+    t = client.get(f"/api/projects/{pid}/text/master").json()
+    client.put(f"/api/projects/{pid}/text/master",
+               json={"text": t["text"].replace("old temple", "old temple (templum Domini)", 1), "sha": t["sha"]})
+    client.post(f"/api/projects/{pid}/stages/master/close", json={"next": "template"})
+
+    def fake(provider, conf, model, system, parts, **kw):
+        out = {"passages": [], "names": []}
+        if "templum Domini" in parts[-1]["text"]:
+            out = {"passages": [{"quote": "templum Domini", "lang": "la", "translation": "Tempel des Herrn"}],
+                   "names": [{"name": "Vespasian", "form": "Vespasian", "kind": "person"},
+                             {"name": "aqueduct", "form": "Aquädukt", "kind": "other"}]}
+        return models.Reply(json.dumps(out), 10, 5)
+
+    monkeypatch.setattr(models, "complete", fake)
+    with pw_api.sync_playwright() as pw:
+        try:
+            browser = getattr(pw, engine).launch()
+        except Exception as e:
+            pytest.skip(f"{engine} not available: {e}")
+        page = browser.new_page(viewport={"width": 1400, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("localStorage.setItem('translatio.lang','en')")
+        page.goto(f"{server}/#/p/{pid}/template")
+        page.get_by_role("button", name="Make the template").click()
+        page.wait_for_selector(".cm-content")
+        page.get_by_role("button", name="Find passages and names …").click()
+        page.get_by_role("button", name="Start", exact=True).click()
+        page.wait_for_selector(".passage")
+        assert "templum Domini" in page.locator(".passage .quote").first.inner_text()
+        assert page.locator(".name-row .name").count() == 1     # same form: not listed
+        page.get_by_role("button", name="Apply to the template").click()
+        page.wait_for_function("() => document.querySelector('.cm-content').innerText.includes('[Übers.: Tempel des Herrn]')")
+        # Latin off: the translation leaves the template again
+        page.locator(".prep label.check.indent input").uncheck()
+        page.get_by_role("button", name="Apply to the template").click()
+        page.wait_for_function("() => !document.querySelector('.cm-content').innerText.includes('Tempel des Herrn')")
+        browser.close()
+        assert errors == []

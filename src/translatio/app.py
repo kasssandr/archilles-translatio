@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from translatio import __version__, anchors, checks, correction, diffing, jobs, pages, pipeline, settings
+from translatio import __version__, anchors, checks, correction, diffing, jobs, pages, pipeline, settings, template
 from translatio.project import STAGES, VERSIONED, Project, ProjectError
 
 WEB = Path(__file__).parent / "web"
@@ -134,6 +134,8 @@ def close_stage(pid: str, stage: str, body: StageMove):
     p = _project(pid)
     if body.next and body.next not in STAGES:
         raise HTTPException(400, "unknown next stage")
+    if stage == template.STAGE and p.latest(stage):
+        template.write_briefing(p)
     p.close_stage(stage, body.next)
     return p.summary()
 
@@ -262,13 +264,13 @@ def get_page(pid: str, pos: int, w: int = 900):
 
 
 @app.get("/api/projects/{pid}/layout")
-def get_layout(pid: str):
+def get_layout(pid: str, stage: str = "master"):
     p = _project(pid)
-    text = p.working_text("master")
+    text = p.working_text(_versioned(stage))
     if not text:
         return []
     return pages.layout(p.source_path, text, pipeline.sidecar(p),
-                        p.data["working"].get("master", {}).get("sha", ""))
+                        stage + ":" + p.data["working"].get(stage, {}).get("sha", ""))
 
 
 # ----- runs ---------------------------------------------------------------
@@ -339,6 +341,55 @@ def apply_proposal(pid: str, prop: str, body: Accept):
 def discard_proposal(pid: str, prop: str):
     correction.discard(_project(pid), prop)
     return {"ok": True}
+
+
+# ----- stage 3: the template -----------------------------------------------
+
+@app.post("/api/projects/{pid}/template/prepare")
+def template_prepare(pid: str):
+    p = _project(pid)
+    if p.latest(template.STAGE):
+        p.commit_working(template.STAGE, label="before a new translate-prep")
+    return {"version": template.prepare(p)}
+
+
+@app.get("/api/projects/{pid}/template/plan")
+def template_plan(pid: str):
+    p = _project(pid)
+    return {**template.load_plan(p), "master_moved": template.master_moved(p),
+            "label": template.label_for(p.data.get("target_lang", ""))}
+
+
+@app.put("/api/projects/{pid}/template/plan")
+def template_plan_put(pid: str, body: dict):
+    return template.save_plan(_project(pid), body)
+
+
+@app.post("/api/projects/{pid}/template/scan/estimate")
+def template_scan_estimate(pid: str):
+    return template.estimate(_project(pid))
+
+
+@app.post("/api/projects/{pid}/template/scan")
+def template_scan(pid: str):
+    p = _project(pid)
+    if not p.working_text(template.STAGE):
+        raise HTTPException(400, "make the template first")
+    try:
+        job = jobs.start("template_scan", pid, lambda j: template.scan(p, j))
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+    return job.public()
+
+
+@app.post("/api/projects/{pid}/template/apply")
+def template_apply(pid: str):
+    return template.apply(_project(pid))
+
+
+@app.get("/api/projects/{pid}/template/briefing")
+def template_briefing(pid: str):
+    return {"text": template.briefing(_project(pid))}
 
 
 # ----- jobs ---------------------------------------------------------------

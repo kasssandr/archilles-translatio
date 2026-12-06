@@ -105,6 +105,9 @@ def check(text: str, sidecar: Path | None = None) -> list[dict]:
 
     pos = off
     for line in body.split("\n"):
+        if line.count("<dnt>") != line.count("</dnt>"):
+            out.append(_finding("error", "dnt_open", pos, pos + len(line)))
+        line = re.sub(r"</?dnt>", lambda m: " " * len(m.group(0)), line)
         stripped = re.sub(r"^\s*[*-] ", "", line.replace("\\*", ""))
         plain = re.sub(r"\*\*(?=\S)(.+?)(?<=\S)\*\*", r"\1", stripped)   # bold pairs
         if "**" in plain:
