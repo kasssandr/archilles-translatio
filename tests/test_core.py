@@ -1,3 +1,4 @@
+import pytest
 from translatio import anchors, checks, diffing
 
 
@@ -56,3 +57,33 @@ def test_bold_and_lists_are_no_open_italics():
     codes = [f["code"] for f in checks.check(text, None)]
     assert codes.count("bold_open") == 1
     assert "italic_open" not in codes
+
+
+def test_a_daily_quota_is_not_waited_for(monkeypatch):
+    import httpx
+    from translatio import models
+    calls = []
+    body = {"error": {"code": 429, "message": "You exceeded your current quota",
+                      "details": [{"@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                                   "violations": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]},
+                                  {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "20s"}]}}
+
+    def post(url, **kw):
+        calls.append(url)
+        return httpx.Response(429, json=body)
+
+    monkeypatch.setattr(models.httpx, "post", post)
+    monkeypatch.setattr(models.time, "sleep", lambda s: (_ for _ in ()).throw(AssertionError("waited")))
+    with pytest.raises(models.QuotaError):
+        models._post("https://x", headers={}, payload={})
+    assert len(calls) == 1
+
+
+def test_spellings_with_and_without_a_title_become_one_name():
+    from translatio.template import _merge_same_form
+    names = [{"id": "a", "variants": ["Rabban Johanan b. Zakkai"], "form": "Rabban Jochanan ben Sakkai"},
+             {"id": "b", "variants": ["R. Johanan b. Zakkai"], "form": "Jochanan ben Sakkai"},
+             {"id": "c", "variants": ["Mongols"], "form": "Mongolen"}]
+    out = _merge_same_form(names)
+    assert [(n["variants"], n["form"]) for n in out] == [
+        (["Rabban Johanan b. Zakkai", "R. Johanan b. Zakkai"], "Jochanan ben Sakkai"), (["Mongols"], "Mongolen")]

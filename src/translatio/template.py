@@ -55,6 +55,9 @@ def load_plan(project: Project) -> dict:
     plan.setdefault("third", {"all": True, "langs": {}})
     plan.setdefault("passages", [])
     plan.setdefault("names", [])
+    for n in plan["names"]:                       # one spelling per entry, before grouping
+        if "variants" not in n:
+            n["variants"] = [n.pop("name")] if n.get("name") else []
     plan.setdefault("extra", "")
     plan.setdefault("scanned", None)
     return plan
@@ -206,7 +209,7 @@ def scan(project: Project, job: Job) -> dict:
     system = SCAN.format(src=src, tgt=tgt)
     plan = load_plan(project)
     known_q = {p["quote"] for p in plan["passages"]}
-    known_n = {n["name"] for n in plan["names"]}
+    known_n = {v for n in plan["names"] for v in n["variants"]}
     found_p = found_n = 0
     failures, tin, tout = [], 0, 0
     chunks = _chunks(text)
@@ -218,6 +221,11 @@ def scan(project: Project, job: Job) -> dict:
                                     [{"text": chunk}], json_out=True)
             tin, tout = tin + reply.tokens_in, tout + reply.tokens_out
             out = _parse(reply.text)
+        except models.QuotaError as e:
+            # every further part would fail the same way
+            failures += [{"chunk": k, "reason": "quota"} for k in range(i, len(chunks) + 1)]
+            job.emit("quota", reason=str(e)[:200])
+            break
         except (models.ModelError, json.JSONDecodeError, ValueError) as e:
             failures.append({"chunk": i, "reason": str(e)[:300]})
             job.emit("chunk_failed", n=i, reason=str(e)[:200])
@@ -238,8 +246,18 @@ def scan(project: Project, job: Job) -> dict:
                 continue
             known_n.add(name)
             found_n += 1
-            plan["names"].append({"id": uuid.uuid4().hex[:8], "name": name, "form": form,
+            plan["names"].append({"id": uuid.uuid4().hex[:8], "variants": [name], "form": form,
                                   "kind": str(n.get("kind", "")).strip(), "keep": True})
+    if found_n and not any(f["reason"] == "quota" for f in failures):
+        job.emit("grouping")
+        try:
+            reply = group_names(plan, tgt, task, conf)
+            tin, tout = tin + reply[0], tout + reply[1]
+        except (models.ModelError, json.JSONDecodeError, ValueError) as e:
+            failures.append({"chunk": "grouping", "reason": str(e)[:300]})
+            plan["names"] = _merge_same_form(plan["names"])
+    else:
+        plan["names"] = _merge_same_form(plan["names"])
     # Passages in reading order.
     plan["passages"].sort(key=lambda p: (_locate(text, p["quote"]) or (len(text), 0))[0])
     plan["scanned"] = {"at": now(), "provider": task["provider"], "model": task["model"],
@@ -248,6 +266,85 @@ def scan(project: Project, job: Job) -> dict:
     project.log("template_scan", passages=found_p, names=found_n, failures=len(failures),
                 tokens_in=tin, tokens_out=tout)
     return {"passages": found_p, "names": found_n, "failures": failures}
+
+
+# ----- grouping the names --------------------------------------------------------
+
+GROUP = """You are given names found in a scholarly text, each with the form proposed for
+{tgt}. Several entries may denote the same person, place, people, god or work, spelled
+differently (Johanan b. Zakkai, Yohanan ben Zakkai, R. Johanan b. Zakkai) or in singular
+and plural (Mongol, Mongols). Group the entries that denote the same thing.
+
+For each group give
+- "ids": the ids of its entries,
+- "form": one form in {tgt}, the bare name: without titles and honorifics such as
+  Rabbi, R., Rabban, King, Saint, which the translation keeps as the text has them.
+  Where an entry is marked "fixed", its form is the person's decision: take it.
+- "kind": person, place, people, god, work or other.
+
+Every id belongs to exactly one group; an entry like no other is a group of its own.
+Answer with JSON only: {{"groups": [{{"ids": ["..."], "form": "...", "kind": "..."}}]}}
+"""
+
+
+_TITLE = re.compile(r"^(?:(?:Rabbi|Rabban|Rav|R\.|King|König|Saint|St\.|Sankt|Heilige[rn]?|Hl\.)\s+)+", re.I)
+
+
+def _norm(form: str) -> str:
+    """The form for comparing: spacing and a title before the name do not count."""
+    return _TITLE.sub("", re.sub(r"\s+", " ", form).strip()).casefold()
+
+
+def _merge_same_form(names: list[dict]) -> list[dict]:
+    """Without the model: entries with the same form become one."""
+    out, by_form = [], {}
+    for n in names:
+        k = _norm(n["form"])
+        if k in by_form:
+            g = by_form[k]
+            g["variants"] += [v for v in n["variants"] if v not in g["variants"]]
+            g["keep"] = g.get("keep", True) or n.get("keep", True)
+            if n.get("edited") and not g.get("edited"):
+                g["form"] = n["form"]
+            elif not g.get("edited") and len(n["form"]) < len(g["form"]):
+                g["form"] = n["form"]                      # the bare name, without a title
+            g["edited"] = g.get("edited") or n.get("edited")
+        else:
+            by_form[k] = n
+            out.append(n)
+    return out
+
+
+def group_names(plan: dict, tgt: str, task: dict, conf: dict) -> tuple[int, int]:
+    """Put the spellings of one name under one form. Nothing is lost: an entry
+    the model leaves out stays as it was."""
+    names = _merge_same_form(plan["names"])
+    listing = [{"id": n["id"], "variants": n["variants"], "form": n["form"], "kind": n.get("kind", ""),
+                **({"fixed": True} if n.get("edited") else {})} for n in names]
+    reply = models.complete(task["provider"], conf, task["model"], GROUP.format(tgt=tgt),
+                            [{"text": json.dumps(listing, ensure_ascii=False)}], json_out=True)
+    groups = _parse(reply.text).get("groups")
+    if not isinstance(groups, list):
+        raise ValueError("no groups in the answer")
+    by_id = {n["id"]: n for n in names}
+    out, used = [], set()
+    for g in groups:
+        members = [by_id[i] for i in (g.get("ids") or []) if i in by_id and i not in used]
+        if not members:
+            continue
+        used.update(m["id"] for m in members)
+        fixed = next((m for m in members if m.get("edited")), None)
+        form = fixed["form"] if fixed else (str(g.get("form", "")).strip() or members[0]["form"])
+        variants = []
+        for m in members:
+            variants += [v for v in m["variants"] if v not in variants]
+        out.append({"id": members[0]["id"], "variants": variants, "form": form,
+                    "kind": str(g.get("kind", "")).strip() or members[0].get("kind", ""),
+                    "keep": any(m.get("keep", True) for m in members),
+                    **({"edited": True} if fixed else {})})
+    out += [n for n in names if n["id"] not in used]
+    plan["names"] = _merge_same_form(out)
+    return reply.tokens_in, reply.tokens_out
 
 
 # ----- applying the decisions -------------------------------------------------
@@ -315,7 +412,8 @@ def briefing(project: Project, plan: dict | None = None) -> str:
         parts += ["", f"7. In the running text and the notes' prose, write these names in the form",
                   f"   usual in {tgt}. Never change a name inside a bibliographic reference or",
                   "   inside <dnt>…</dnt>; there it stays as printed:"]
-        parts += [f"   {n['name']} -> {n['form']}" for n in names]
+        parts += ["   Titles before a name (Rabbi, R., Rabban, King, Saint) stay as the text has them."]
+        parts += [f"   {' / '.join(n['variants'])} -> {n['form']}" for n in names if n.get("variants")]
     if plan.get("extra", "").strip():
         parts += ["", "Further instructions:", plan["extra"].strip()]
     return "\n".join(parts) + "\n"

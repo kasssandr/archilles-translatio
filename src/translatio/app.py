@@ -15,6 +15,22 @@ from translatio import __version__, anchors, checks, correction, diffing, jobs, 
 from translatio.project import STAGES, VERSIONED, Project, ProjectError
 
 WEB = Path(__file__).parent / "web"
+
+
+def _code_stamp() -> float:
+    """The newest change to the Python code this server runs. The interface is
+    read from disk on every load, the code only at start: after an update the
+    page would talk to a server that lacks what it asks for."""
+    dirs = [Path(__file__).parent]
+    try:
+        import scriptor
+        dirs.append(Path(scriptor.__file__).parent)
+    except ImportError:
+        pass
+    return max((f.stat().st_mtime for d in dirs for f in d.rglob("*.py")), default=0.0)
+
+
+_STARTED_WITH = _code_stamp()
 ACCEPTED = (".pdf",)
 
 app = FastAPI(title="Translatio", version=__version__)
@@ -71,7 +87,7 @@ def index():
 
 @app.get("/api/info")
 def info():
-    return {"version": __version__, "stages": STAGES}
+    return {"version": __version__, "stages": STAGES, "stale": _code_stamp() > _STARTED_WITH}
 
 
 # ----- settings -----------------------------------------------------------

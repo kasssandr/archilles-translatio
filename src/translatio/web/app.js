@@ -62,6 +62,15 @@ async function route() {
 window.addEventListener("hashchange", route);
 window.addEventListener("DOMContentLoaded", route);
 
+// After an update the page is new at once, the server only after a restart.
+// A server older than this check does not answer "stale" at all.
+window.addEventListener("DOMContentLoaded", async () => {
+  try {
+    const info = await api.get("/api/info");
+    if (info.stale !== false) document.body.prepend(h("div", { class: "stale-banner", role: "alert" }, t("server_stale")));
+  } catch (_) { /* the routes report their own errors */ }
+});
+
 // ----- projects --------------------------------------------------------------
 
 async function projectsView() {
@@ -565,7 +574,12 @@ async function reviewView(p, stage) {
             const job = await api.post(`/api/projects/${pid}/template/scan`);
             const end = await follow(job, t("job_scan"));
             plan = await api.get(`/api/projects/${pid}/template/plan`);
-            if (end.status === "done") toast(t("scan_done", end.result));
+            if (end.status === "done") {
+              const fails = end.result.failures || [];
+              if (fails.some((f) => f.reason === "quota")) toast(t("scan_quota"), true);
+              else if (fails.length) toast(t("scan_failed", { n: fails.length }), true);
+              else toast(t("scan_done", end.result));
+            }
             showTab("prep");
           } catch (e) { fail(e); }
         } }, t("start")),
@@ -619,18 +633,23 @@ async function reviewView(p, stage) {
     // names
     box.append(h("h3", {}, t("names")));
     if (!plan.names.length) box.append(h("p", { class: "small muted" }, t("no_names")));
+    const reveal = (txt) => { const i = ed.text().indexOf(txt); if (i >= 0) ed.reveal(i, i + txt.length); };
     for (const nm of plan.names) {
       const keep = h("input", { type: "checkbox", checked: nm.keep !== false, onchange: () => { nm.keep = keep.checked; savePlan(); } });
-      const form = h("input", { value: nm.form, oninput: () => { nm.form = form.value; savePlan(); } });
-      box.append(h("div", { class: "name-row" }, keep,
-        h("span", { class: "name", title: nm.kind || "", onclick: () => { const i = ed.text().indexOf(nm.name); if (i >= 0) ed.reveal(i, i + nm.name.length); } }, nm.name),
-        h("span", { class: "muted" }, "→"), form));
+      const form = h("input", { value: nm.form, title: nm.kind || "", oninput: () => { nm.form = form.value; nm.edited = true; savePlan(); } });
+      box.append(h("div", { class: `name-group ${nm.keep === false ? "off" : ""}` },
+        h("div", { class: "name-head" }, keep, form),
+        h("div", { class: "variants" }, nm.variants.map((v) =>
+          h("span", { class: "variant", title: t("show_in_text"), onclick: () => reveal(v) }, v)))));
     }
     const newName = h("input", { placeholder: t("name_in_text") }), newForm = h("input", { placeholder: t("name_form") });
     box.append(h("div", { class: "name-row" }, h("span", {}), newName, h("span", { class: "muted" }, "→"), newForm,
       h("button", { class: "small", onclick: () => {
-        if (!newName.value.trim() || !newForm.value.trim()) return;
-        plan.names.push({ id: Math.random().toString(16).slice(2, 10), name: newName.value.trim(), form: newForm.value.trim(), kind: "", keep: true });
+        const v = newName.value.trim(), f = newForm.value.trim();
+        if (!v || !f) return;
+        const same = plan.names.find((n) => n.form.trim().toLowerCase() === f.toLowerCase());
+        if (same) { if (!same.variants.includes(v)) same.variants.push(v); }
+        else plan.names.push({ id: Math.random().toString(16).slice(2, 10), variants: [v], form: f, kind: "", keep: true, edited: true });
         savePlan(); renderTab(); } }, "+")));
 
     // briefing

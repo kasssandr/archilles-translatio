@@ -28,6 +28,33 @@ class Reply:
     raw: dict = field(default_factory=dict, repr=False)
 
 
+class QuotaError(ModelError):
+    """The provider's quota is used up for longer than is worth waiting:
+    every further call fails the same way."""
+
+
+def _retry_after(r: httpx.Response) -> float | None:
+    """How long the provider asks to wait; None when it says nothing.
+    A daily quota counts as forever."""
+    try:
+        err = r.json().get("error", {})
+    except ValueError:
+        err = {}
+    wait = None
+    for d in err.get("details", []) if isinstance(err, dict) else []:
+        t = str(d.get("@type", ""))
+        if t.endswith("QuotaFailure") and any("PerDay" in str(v.get("quotaId", "")) for v in d.get("violations", [])):
+            return float("inf")
+        if t.endswith("RetryInfo"):
+            try:
+                wait = float(str(d.get("retryDelay", "")).rstrip("s"))
+            except ValueError:
+                pass
+    if wait is None and r.headers.get("retry-after", "").isdigit():
+        wait = float(r.headers["retry-after"])
+    return wait
+
+
 def _post(url: str, *, headers: dict, payload: dict, retries: int = 5, timeout: float = 300) -> dict:
     delay = 4.0
     for attempt in range(retries + 1):
@@ -39,6 +66,12 @@ def _post(url: str, *, headers: dict, payload: dict, retries: int = 5, timeout: 
         else:
             if r.status_code < 400:
                 return r.json()
+            if r.status_code == 429:
+                wait = _retry_after(r)
+                if wait is not None and wait > 120:
+                    raise QuotaError(f"HTTP 429, quota used up: {r.text[:500]}")
+                if wait is not None:
+                    delay = max(delay, wait + 1)
             if r.status_code not in (408, 429, 500, 502, 503, 504, 529) or attempt == retries:
                 raise ModelError(f"HTTP {r.status_code}: {r.text[:500]}")
         time.sleep(delay)

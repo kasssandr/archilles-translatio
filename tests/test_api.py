@@ -154,16 +154,26 @@ def test_template_stage_passages_names_and_briefing(client, env, monkeypatch):
         if "templum Domini" in body:
             out["passages"].append({"quote": "templum Domini", "lang": "la", "translation": "Tempel des Herrn"})
             out["passages"].append({"quote": "not in the text", "lang": "la", "translation": "x"})
-            out["names"].append({"name": "Johanan", "form": "Jochanan", "kind": "person"})
+            out["names"] += [{"name": "Johanan", "form": "Jochanan", "kind": "person"},
+                             {"name": "R. Johanan", "form": "Rabbi Jochanan", "kind": "person"},
+                             {"name": "Mongols", "form": "Mongolen", "kind": "people"}]
+        if system.startswith("You are given names"):
+            listing = json.loads(body)
+            # groups the spellings of Johanan, leaves Mongols out: it must stay
+            out = {"groups": [{"ids": [e["id"] for e in listing if "Johanan" in e["variants"][0]],
+                               "form": "Jochanan", "kind": "person"}]}
         return models.Reply(json.dumps(out), 100, 20)
 
     monkeypatch.setattr(models, "complete", fake)
     est = client.post(f"/api/projects/{pid}/template/scan/estimate").json()
     assert est["chunks"] >= 1 and est["tokens_in"] > 0
     done = wait(client, client.post(f"/api/projects/{pid}/template/scan").json()["id"])
-    assert done["status"] == "done" and done["result"]["passages"] == 1 and done["result"]["names"] == 1
+    assert done["status"] == "done", done.get("error")
+    assert done["result"]["passages"] == 1 and done["result"]["names"] == 3
     plan = client.get(f"/api/projects/{pid}/template/plan").json()
     assert plan["label"] == "Übers." and plan["passages"][0]["lang"] == "la"
+    assert [(n["variants"], n["form"]) for n in plan["names"]] == [
+        (["Johanan", "R. Johanan"], "Jochanan"), (["Mongols"], "Mongolen")]
 
     # apply: protected, translation beside it, briefing with the name
     r = client.post(f"/api/projects/{pid}/template/apply").json()
@@ -171,7 +181,7 @@ def test_template_stage_passages_names_and_briefing(client, env, monkeypatch):
     tpl = client.get(f"/api/projects/{pid}/text/template").json()["text"]
     assert "<dnt>templum Domini</dnt> <dnt>[Übers.: Tempel des Herrn]</dnt>" in tpl
     brief = client.get(f"/api/projects/{pid}/template/briefing").json()["text"]
-    assert "Johanan -> Jochanan" in brief and "Target language: German" in brief
+    assert "Johanan / R. Johanan -> Jochanan" in brief and "Target language: German" in brief
 
     # Latin off: the passage stays protected, the translation goes; repeatable
     plan["third"]["langs"] = {"la": False}
@@ -190,3 +200,10 @@ def test_template_stage_passages_names_and_briefing(client, env, monkeypatch):
     client.post(f"/api/projects/{pid}/stages/template/close", json={"next": "translation"})
     from translatio import settings
     assert "Jochanan" in (settings.root() / pid / "template" / "briefing.md").read_text(encoding="utf-8")
+
+
+def test_info_tells_whether_the_server_runs_old_code(client, monkeypatch):
+    from translatio import app as appmod
+    assert client.get("/api/info").json()["stale"] is False
+    monkeypatch.setattr(appmod, "_STARTED_WITH", appmod._STARTED_WITH - 10)
+    assert client.get("/api/info").json()["stale"] is True

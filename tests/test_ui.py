@@ -232,7 +232,8 @@ def test_template_stage(server, client, env, engine, monkeypatch):
         page.get_by_role("button", name="Start", exact=True).click()
         page.wait_for_selector(".passage")
         assert "templum Domini" in page.locator(".passage .quote").first.inner_text()
-        assert page.locator(".name-row .name").count() == 1     # same form: not listed
+        assert page.locator(".name-group").count() == 1     # same form: not listed
+        assert page.locator(".stale-banner").count() == 0
         page.get_by_role("button", name="Apply to the template").click()
         page.wait_for_function("() => document.querySelector('.cm-content').innerText.includes('[Übers.: Tempel des Herrn]')")
         # Latin off: the translation leaves the template again
