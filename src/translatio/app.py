@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from translatio import __version__, anchors, checks, correction, diffing, jobs, pages, pipeline, settings, template, translate
+from translatio import __version__, anchors, checks, correction, diffing, jobs, pages, pipeline, readers, settings, template, translate
 from translatio.project import STAGES, VERSIONED, Project, ProjectError
 
 WEB = Path(__file__).parent / "web"
@@ -31,7 +31,7 @@ def _code_stamp() -> float:
 
 
 _STARTED_WITH = _code_stamp()
-ACCEPTED = (".pdf",)
+ACCEPTED = readers.ACCEPTED
 
 app = FastAPI(title="Translatio", version=__version__)
 app.mount("/static", StaticFiles(directory=WEB), name="static")
@@ -121,9 +121,10 @@ def list_projects():
 async def create_project(file: UploadFile = File(...), meta: str = Form("{}")):
     name = Path(file.filename or "source.pdf").name
     if not name.lower().endswith(ACCEPTED):
-        raise HTTPException(415, "Translatio reads PDF files for now")
+        raise HTTPException(415, "Translatio reads PDF, EPUB, DOCX, Markdown, text and Kindle (AZW3, MOBI) files")
     content = await file.read()
     p = Project.create(settings.root(), name, content, meta=json.loads(meta or "{}"))
+    pipeline.take_metadata(p)
     return p.summary()
 
 
@@ -284,6 +285,8 @@ def get_pages(pid: str):
 @app.get("/api/projects/{pid}/pages/{pos}.png")
 def get_page(pid: str, pos: int, w: int = 900):
     p = _project(pid)
+    if not pages.has_pages(p.source_path):
+        raise HTTPException(404, "the source has no page images")
     return FileResponse(pages.render(p.source_path, pos, w, pid), media_type="image/png",
                         headers={"Cache-Control": "max-age=3600"})
 
@@ -292,7 +295,7 @@ def get_page(pid: str, pos: int, w: int = 900):
 def get_layout(pid: str, stage: str = "master"):
     p = _project(pid)
     text = p.working_text(_versioned(stage))
-    if not text:
+    if not text or not pages.has_pages(p.source_path):
         return []
     return pages.layout(p.source_path, text, pipeline.sidecar(p),
                         stage + ":" + p.data["working"].get(stage, {}).get("sha", ""))
@@ -304,7 +307,7 @@ def get_layout(pid: str, stage: str = "master"):
 def run_scriptor(pid: str):
     p = _project(pid)
     try:
-        job = jobs.start("scriptor", pid, lambda j: pipeline.scriptor_run(p, j))
+        job = jobs.start("scriptor", pid, lambda j: pipeline.first_run(p, j))
     except RuntimeError as e:
         raise HTTPException(409, str(e))
     return job.public()
@@ -316,6 +319,8 @@ class Pages(BaseModel):
 
 
 def _correction_pages(p: Project, body: Pages) -> list[str]:
+    if not pages.has_pages(p.source_path):
+        raise HTTPException(400, "the source has no page images to correct against")
     text = p.working_text("master")
     labels = correction.page_labels(text)
     if body.scope == "all":

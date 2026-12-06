@@ -19,8 +19,15 @@ _layout_cache: dict[tuple[str, str], list[dict]] = {}
 MARKUP = re.compile(r"\[\^\d+\]|\[p\. [^\]]+\]|[*_#>]|<[^>]+>")
 
 
+def has_pages(source: Path) -> bool:
+    """Only a PDF has page images; EPUB, DOCX and text are read without."""
+    return source.suffix.lower() == ".pdf"
+
+
 def info(pdf: Path, sidecar: Path | None) -> dict:
     """Page count, page proportions and the printed label of each page."""
+    if not has_pages(pdf):
+        return {"count": 0, "sizes": [], "labels": {}}
     with pymupdf.open(pdf) as doc:
         sizes = [[round(p.rect.width, 1), round(p.rect.height, 1)] for p in doc]
     labels = label_map(sidecar)

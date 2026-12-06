@@ -404,3 +404,48 @@ def test_a_changed_template_translates_only_what_changed(client, env, monkeypatc
     assert "Der Senat tagte in der Kurie.[^2]" in text and "Der Aquädukt überquerte den Fluss." in text
     assert "basilica.[^2]" not in text.split("[^1]:")[0]
     assert not client.get(f"/api/projects/{pid}/translation/paragraphs").json()["outdated"]
+
+
+def test_an_epub_goes_the_same_way_without_page_images(client, env, monkeypatch):
+    from test_readers import make_epub
+    from translatio import models, translate
+    ch = ('<h1>The Temple</h1><p><span epub:type="pagebreak" title="5"/>The old temple stood by the harbour.'
+          '<a epub:type="noteref" href="#n1">1</a> Its builders came from afar.</p>'
+          '<aside epub:type="footnote" id="n1"><p>On the harbour see Smith.</p></aside>')
+    path = make_epub(env / "book.epub", {"ch.xhtml": ch}, title="The Temple Book", creator="Ann Author")
+    r = client.post("/api/projects", files={"file": ("book.epub", path.read_bytes(), "application/epub+zip")},
+                    data={"meta": json.dumps({"target_lang": "de"})})
+    assert r.status_code == 200, r.text
+    p = r.json()
+    pid = p["id"]
+    assert p["title"] == "The Temple Book" and p["author"] == "Ann Author" and p["source_lang"] == "en"
+    assert client.get(f"/api/projects/{pid}/pages").json()["count"] == 0
+    assert client.get(f"/api/projects/{pid}/pages/1.png").status_code == 404
+    done = wait(client, client.post(f"/api/projects/{pid}/scriptor").json()["id"])
+    assert done["status"] == "done", done
+    t = client.get(f"/api/projects/{pid}/text/master").json()
+    assert t["versions"][0]["author"] == "translatio"
+    assert "[p. 5]" in t["text"] and "harbour. [^1] Its" in t["text"] and "[^1]: On the harbour see Smith." in t["text"]
+    assert not [f for f in t["findings"] if f["level"] == "error"]
+    assert client.get(f"/api/projects/{pid}/layout").json() == []
+    assert client.post(f"/api/projects/{pid}/correction/estimate", json={"scope": "all"}).status_code == 400
+
+    client.post(f"/api/projects/{pid}/stages/master/close", json={"next": "template"})
+    client.post(f"/api/projects/{pid}/template/prepare")
+    client.post(f"/api/projects/{pid}/stages/template/close", json={"next": "translation"})
+
+    def fake(provider, conf, model, system, parts, **kw):
+        batch = translate.SPLIT.split(parts[-1]["text"])
+        out = [p.replace(": ", ": DE ", 1) if p.startswith("[^") else "DE " + p for p in batch]
+        return models.Reply("\n\n===PARAGRAPH_BREAK===\n\n".join(out), 1, 1)
+
+    monkeypatch.setattr(models, "complete", fake)
+    done = wait(client, client.post(f"/api/projects/{pid}/translation/run").json()["id"])
+    assert done["result"]["left"] == 0
+    syn = client.get(f"/api/projects/{pid}/translation/paragraphs").json()["paragraphs"]
+    assert any("harbour" in x["src"] for x in syn)
+
+
+def test_a_file_translatio_cannot_read_is_refused(client, env):
+    r = client.post("/api/projects", files={"file": ("x.odt", b"x", "application/octet-stream")}, data={"meta": "{}"})
+    assert r.status_code == 415

@@ -431,10 +431,14 @@ def restore_marks(src: str, text: str) -> tuple[str, int]:
     text = DEF_PREFIX.sub("", MARK.sub("", text), count=1).strip()
     text = re.sub(r"[ \t]{2,}", " ", text)
 
-    marks, pieces, last = [], [], 0          # each mark at its place in the source without marks
+    # each mark at its place in the source without marks, and whether a
+    # space stands before it there (Scriptor writes "afar. [^1] Its")
+    marks, pieces, last = [], [], 0
     for m in MARK.finditer(body_src):
-        pieces.append(body_src[last:m.start()])
-        marks.append((len("".join(pieces)), m.group(0)))
+        piece = body_src[last:m.start()]
+        lead = piece.endswith(" ") and m.group(0).startswith("[^")
+        pieces.append(piece[:-1] if lead else piece)
+        marks.append((len("".join(pieces)), m.group(0), lead))
         last = m.end()
     stripped = "".join(pieces) + body_src[last:]
     b_src, b_out = _boundaries(stripped), _boundaries(text)
@@ -442,7 +446,7 @@ def restore_marks(src: str, text: str) -> tuple[str, int]:
         b_src, b_out = [0, len(stripped)], [0, len(text)]
 
     placed, floor = [], 0
-    for pos, mark in marks:
+    for pos, mark, lead in marks:
         if pos in b_src:                                 # at a sentence end, or at either end
             at = b_out[b_src.index(pos)]
         else:
@@ -451,17 +455,17 @@ def restore_marks(src: str, text: str) -> tuple[str, int]:
             at = _snap(text, round(b_out[k] + share * (b_out[k + 1] - b_out[k])), gap=mark.startswith("[p."))
         at = max(at, floor)
         floor = at
-        placed.append((at, mark))
+        placed.append((at, mark, lead))
 
     out, last = [], 0
-    for at, mark in placed:
+    for at, mark, lead in placed:
         before = text[last:at]
         out.append(before)
         if mark.startswith("[p."):                     # a page mark stands apart by spaces
             left = "" if not "".join(out).strip() or "".join(out).endswith((" ", "\n")) else " "
             out.append(left + mark + ("" if at >= len(text) or text[at].isspace() else " "))
         else:
-            out.append(mark)
+            out.append((" " if lead and before and not before.endswith(" ") else "") + mark)
         last = at
     out.append(text[last:])
     result = "".join(out).strip()

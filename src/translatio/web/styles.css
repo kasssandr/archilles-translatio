@@ -286,3 +286,4 @@ pre.briefing { white-space: pre-wrap; font: 12px/1.5 var(--mono); background: va
 .redo-cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
 .redo-cmp textarea { min-height: 100%; }
 .issues { color: var(--error); margin: 6px 0; padding-left: 18px; }
+.review.no-pages > .left, .review.no-pages > .splitter, .review.no-pages .show-pdf { display: none !important; }

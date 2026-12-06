@@ -336,3 +336,26 @@ def test_synopsis_paste_and_translate_anew(server, client, env, engine, monkeypa
         assert errors == []
     text = client.get(f"/api/projects/{pid}/text/translation").json()["text"]
     assert "am Hafen.[^1] Seine Erbauer" in text and "versammelte sich in der Basilika.[^2]" in text
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_an_epub_master_without_page_images(server, client, env, engine):
+    from test_readers import make_epub
+    path = make_epub(env / "book.epub", {"ch.xhtml": "<h1>Title</h1><p>The old temple stood by the harbour.</p>"})
+    pid = client.post("/api/projects", files={"file": ("book.epub", path.read_bytes())}, data={"meta": "{}"}).json()["id"]
+    with pw_api.sync_playwright() as pw:
+        try:
+            browser = getattr(pw, engine).launch()
+        except Exception as e:
+            pytest.skip(f"{engine} not available: {e}")
+        page = browser.new_page(viewport={"width": 1400, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("localStorage.setItem('translatio.lang','en')")
+        page.goto(f"{server}/#/p/{pid}/master")
+        page.get_by_role("button", name="Read the file").click()
+        page.wait_for_function("() => document.querySelector('.cm-content') && document.querySelector('.cm-content').innerText.includes('old temple')")
+        assert not page.locator(".pane.left").is_visible()
+        assert page.get_by_role("button", name="Page correction").count() == 0
+        browser.close()
+        assert errors == []

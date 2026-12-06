@@ -2,7 +2,7 @@
 
 const S = {
   en: {
-    projects: "Projects", new_project: "New project", drop_pdf: "Drop a PDF here, or",
+    projects: "Projects", new_project: "New project", drop_pdf: "Drop a PDF, EPUB, DOCX, Markdown or text file here, or",
     choose_file: "choose a file", no_projects: "No projects yet.", created: "created",
     settings: "Settings", save: "Save", saved: "Saved", cancel: "Cancel", close: "Close",
     stage_intake: "Intake", stage_master: "Master", stage_template: "Template",
@@ -17,6 +17,8 @@ const S = {
     rerun_body: "The new run replaces the text in the editor. Your changes since the last version are held as a version first; under Versions you can compare and restore them.",
     rerun_held: "Your changes were held as version {n} before the run",
     first_run: "The master begins with a Scriptor run over the PDF.",
+    first_read: "The master is read from {file}: paragraphs, headings, italics, notes, and page marks where the file names its printed pages. There are no page images to compare against.",
+    read_source: "Read the file", read_again: "Read the file again",
     hold_version: "Hold", close_short: "Close…", held: "Version {n} held", nothing_to_hold: "No change since the last version",
     couple: "Couple", note_add: "Note", correction: "Page correction",
     edit_hint: "Correct the text right here; it saves itself.\nCtrl+I italic · Ctrl+B bold · Ctrl+Alt+M note · Ctrl+Alt+P page mark · Ctrl+F search",
@@ -105,7 +107,7 @@ const S = {
     counts: "{notes} notes · {pages} page marks",
   },
   de: {
-    projects: "Projekte", new_project: "Neues Projekt", drop_pdf: "PDF hier ablegen oder",
+    projects: "Projekte", new_project: "Neues Projekt", drop_pdf: "PDF, EPUB, DOCX, Markdown- oder Textdatei hier ablegen oder",
     choose_file: "Datei wählen", no_projects: "Noch keine Projekte.", created: "angelegt",
     settings: "Einstellungen", save: "Speichern", saved: "Gespeichert", cancel: "Abbrechen", close: "Schließen",
     stage_intake: "Eingang", stage_master: "Master", stage_template: "Vorlage",
@@ -120,6 +122,8 @@ const S = {
     rerun_body: "Der neue Lauf ersetzt den Text im Editor. Deine Änderungen seit der letzten Fassung werden vorher als Fassung festgehalten; unter „Fassungen“ kannst du sie vergleichen und wiederherstellen.",
     rerun_held: "Deine Änderungen wurden vor dem Lauf als Fassung {n} festgehalten",
     first_run: "Der Master beginnt mit einem Scriptor-Lauf über das PDF.",
+    first_read: "Der Master wird aus {file} gelesen: Absätze, Überschriften, Kursive, Noten und Seitenmarken, wo die Datei ihre gedruckten Seiten nennt. Seitenbilder zum Vergleich gibt es nicht.",
+    read_source: "Datei einlesen", read_again: "Datei neu einlesen",
     hold_version: "Festhalten", close_short: "Abschließen …", held: "Fassung {n} festgehalten", nothing_to_hold: "Keine Änderung seit der letzten Fassung",
     couple: "Koppeln", note_add: "Anmerkung", correction: "Seitenkorrektur",
     edit_hint: "Direkt im Text korrigieren, speichert von selbst.\nStrg+I kursiv · Strg+B fett · Strg+Alt+M Anmerkung · Strg+Alt+P Seitenmarke · Strg+F suchen",

@@ -76,7 +76,7 @@ window.addEventListener("DOMContentLoaded", async () => {
 async function projectsView() {
   setTop(null);
   const list = await api.get("/api/projects");
-  const input = h("input", { type: "file", accept: ".pdf,application/pdf", hidden: true,
+  const input = h("input", { type: "file", accept: ".pdf,.epub,.docx,.md,.markdown,.txt,.azw3,.azw,.mobi", hidden: true,
     onchange: () => input.files[0] && upload(input.files[0]) });
   const drop = h("div", { class: "dropzone" }, `${t("drop_pdf")} `,
     h("a", { href: "#", onclick: (e) => { e.preventDefault(); input.click(); } }, t("choose_file")), input);
@@ -144,7 +144,7 @@ async function intakeView(p) {
   main.append(h("div", { class: "page" },
     h("h1", {}, t("stage_intake")),
     h("div", { class: "card" }, h("div", { class: "form" },
-      h("label", {}, t("source_file")), h("div", {}, p.source.file, info ? h("span", { class: "muted" }, ` · ${info.count} ${t("pages")}`) : null),
+      h("label", {}, t("source_file")), h("div", {}, p.source.file, info && info.count ? h("span", { class: "muted" }, ` · ${info.count} ${t("pages")}`) : null),
       field("title"), field("author"), field("year"),
       field("source_lang", t("lang_hint")), field("target_lang", t("lang_hint")))),
     h("div", { class: "actions" },
@@ -266,6 +266,9 @@ async function reviewView(p, stage) {
   }
   const marker = h("div", { class: "marker" });
   pagesBox.append(marker);
+  const noPages = !info.count;            // EPUB, DOCX, text: no page images
+  const readSource = noPages;             // the first round reads the file instead of running Scriptor
+  if (noPages) grid.classList.add("no-pages");
   setPdf(pref("pdf", true)); setSide(pref("side", true));
   sizePages();
   centre();
@@ -274,8 +277,8 @@ async function reviewView(p, stage) {
   // no text yet: the first Scriptor run, or the template made from the master
   if (!data.versions.length) {
     edWrap.append(stage === "master"
-      ? h("div", { class: "placeholder" }, h("p", {}, t("first_run")),
-          h("button", { class: "primary", onclick: runScriptor }, t("run_scriptor")))
+      ? h("div", { class: "placeholder" }, h("p", {}, t(readSource ? "first_read" : "first_run", { file: p.source.file })),
+          h("button", { class: "primary", onclick: runScriptor }, t(readSource ? "read_source" : "run_scriptor")))
       : stage === "template"
       ? h("div", { class: "placeholder" }, h("p", {}, t("first_template")),
           h("p", { class: "small" }, t("first_template_body")),
@@ -409,6 +412,7 @@ async function reviewView(p, stage) {
       segBtns.text = h("button", { title: t("syn_text_title"), onclick: () => setLeftMode("text") }, t("syn_text")),
       segBtns.pdf = h("button", { title: t("syn_pdf_title"), onclick: () => setLeftMode("pdf") }, "PDF"));
     pagesHead.insertBefore(seg, pagesHead.children[1]);
+    if (noPages) seg.hidden = true;
     var setLeftMode = (m) => {
       synOn = m === "text" && !!syn; keep("leftMode", m);
       left.classList.toggle("text-mode", synOn);
@@ -433,7 +437,8 @@ async function reviewView(p, stage) {
       if (st.run && st.run.outdated) synHint.append(h("div", {}, t("syn_outdated", { n: st.run.changed })),
         h("button", { class: "small", onclick: translateDialog }, t("syn_outdated_go")));
       refreshSpans();
-      setLeftMode(pref("leftMode", "text"));
+      setLeftMode(noPages ? "text" : pref("leftMode", "text"));
+      if (noPages) grid.classList.remove("no-pages");   // the synopsis takes the left pane
     } catch (e) { fail(e); }
   }
   function refreshSpans() {
@@ -538,7 +543,7 @@ async function reviewView(p, stage) {
   // buttons
   headBtns.append(...[
     h("button", { onclick: addNote, title: keysFor(t("note_key")) }, t("note_add")),
-    stage === "master" ? h("button", { onclick: correctionDialog }, t("correction")) : null,
+    stage === "master" && !noPages ? h("button", { onclick: correctionDialog }, t("correction")) : null,
     h("button", { onclick: holdVersion, title: t("hold_version") }, t("hold_version")),
     h("span", { class: "spacer" }), status,
     h("button", { class: "primary", onclick: closeThisStage }, t("close_short")),
@@ -755,7 +760,7 @@ async function reviewView(p, stage) {
       } catch (e) { fail(e); }
     };
     if (!data.versions.length) return go();
-    modal((close) => h("div", {}, h("h2", {}, t("run_scriptor_again")),
+    modal((close) => h("div", {}, h("h2", {}, t(readSource ? "read_again" : "run_scriptor_again")),
       h("p", {}, t("rerun_body")),
       h("div", { class: "actions" },
         h("button", { class: "primary", onclick: () => { close(); go(); } }, t("start")),
@@ -933,7 +938,7 @@ async function reviewView(p, stage) {
         h("strong", {}, `v${String(v.n).padStart(3, "0")}`), " ", v.label,
         h("div", { class: "row" }, h("button", { onclick: () => compareView(v.n) }, t("compare")))));
       sideBody.append(h("div", { class: "row", style: "margin-top:12px" }, stage === "master"
-        ? h("button", { onclick: runScriptor }, t("run_scriptor_again"))
+        ? h("button", { onclick: runScriptor }, t(readSource ? "read_again" : "run_scriptor_again"))
         : stage === "template" ? h("button", { onclick: remakeTemplate }, t("remake_template"))
         : h("button", { onclick: translateDialog }, t("tr_again"))));
     }
