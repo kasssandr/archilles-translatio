@@ -7,6 +7,8 @@ import { createEditor } from "./editor.js";
 const STAGES = ["intake", "master", "template", "translation", "output"];
 const PROVIDER_NAMES = { gemini: "Gemini", anthropic: "Anthropic", openai: "OpenAI-compatible" };
 const main = document.getElementById("main");
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+const keysFor = (s) => IS_MAC ? s.replace(/(Ctrl|Strg)\+/g, "⌘").replace(/Alt\+/g, "⌥") : s;
 let cleanup = null;
 
 // ----- frame -----------------------------------------------------------------
@@ -151,7 +153,7 @@ async function masterView(p) {
 
   const pagesBox = h("div", { class: "pages" });
   const counts = h("span", { class: "stat" });
-  const zoomLabel = h("span", { class: "small zoom-label" });
+  const zoomInput = h("input", { class: "zoom-input", type: "number", min: 25, max: 400, step: 5, title: t("zoom_value"), "aria-label": t("zoom_value") });
   const coupleBox = h("input", { type: "checkbox", checked: true });
   const pagesHead = h("div", { class: "pane-head" },
     h("button", { class: "icon", title: t("pdf_hide"), "aria-label": t("pdf_hide"), onclick: () => setPdf(false) }, "⟨"),
@@ -160,13 +162,13 @@ async function masterView(p) {
     h("label", { class: "small muted", title: t("couple_title") }, coupleBox, " ", t("couple")),
     h("span", { class: "zoom" },
       h("button", { class: "icon", title: t("zoom_out"), "aria-label": t("zoom_out"), onclick: () => zoomBy(-1) }, "−"),
-      zoomLabel,
+      zoomInput, h("span", { class: "small muted" }, "%"),
       h("button", { class: "icon", title: t("zoom_in"), "aria-label": t("zoom_in"), onclick: () => zoomBy(1) }, "+"),
-      h("button", { class: "ghost small", title: t("zoom_fit_title"), onclick: () => setZoom(1) }, t("zoom_fit"))));
+      h("button", { class: "ghost small", title: t("zoom_fit_title"), onclick: () => setZoom(fitZoom()) }, t("zoom_fit"))));
   const left = h("section", { class: "pane left" }, pagesHead, pagesBox);
   const splitter = h("div", { class: "splitter", title: t("splitter"), role: "separator", "aria-orientation": "vertical" });
   const edWrap = h("div", { class: "editor-wrap" });
-  const status = h("span", { class: "small muted status", title: t("edit_hint") });
+  const status = h("span", { class: "small muted status", title: keysFor(t("edit_hint")) });
   const showPdfBtn = h("button", { class: "show-pdf", title: t("pdf_show"), onclick: () => setPdf(true) }, "⟩ PDF");
   const showSideBtn = h("button", { class: "show-side", title: t("side_show"), onclick: () => setSide(true) }, t("side_short") + " ⟨");
   const headBtns = h("div", { class: "pane-head" }, showPdfBtn);
@@ -209,12 +211,15 @@ async function masterView(p) {
   // pages on the left, zoomable
   const figs = [];
   const labelOf = (pos) => info.labels[String(pos)];
-  const ZOOMS = [0.5, 0.67, 0.8, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
-  let zoom = pref("zoom", 1);
+  // Zoom as in a PDF reader: 100 % = the page at its printed size. It does not
+  // follow the pane, so the divider can be drawn in to cut the white margins.
+  const PT = 96 / 72;
+  const fitZoom = () => { const z = (pagesBox.clientWidth - 52) / (Math.max(...info.sizes.map((sz) => sz[0])) * PT); return z > 0.25 ? z : 1; };
+  let zoom = pref("zoomAbs", null) ?? Math.round(fitZoom() * 20) / 20;
+  let relX = 0.5;   // the horizontal point kept in the middle of the pane
   function sizePages() {
-    const w = Math.max(160, (pagesBox.clientWidth - 52) * zoom);
-    figs.forEach((f, i) => { const [pw, ph] = info.sizes[i]; f.style.width = `${w}px`; f.style.height = `${Math.round(w * ph / pw)}px`; });
-    zoomLabel.textContent = `${Math.round(zoom * 100)} %`;
+    figs.forEach((f, i) => { const [pw, ph] = info.sizes[i]; const w = Math.round(pw * PT * zoom); f.style.width = `${w}px`; f.style.height = `${Math.round(w * ph / pw)}px`; });
+    if (document.activeElement !== zoomInput) zoomInput.value = Math.round(zoom * 100);
     // Sharper images where a page is now drawn larger than it was rendered.
     for (const f of figs) {
       const img = f.firstChild;
@@ -223,19 +228,21 @@ async function masterView(p) {
   }
   const need = (f) => Math.min(2400, Math.ceil(f.clientWidth * devicePixelRatio / 200) * 200);
   function load(img, f) { const w = need(f); img.dataset.w = w; img.src = `/api/projects/${pid}/pages/${img.dataset.pos}.png?w=${w}`; }
+  function centre() { pagesBox.scrollLeft = relX * pagesBox.scrollWidth - pagesBox.clientWidth / 2; }
   function setZoom(z) {
+    if (!isFinite(z)) return;
     const rel = (pagesBox.scrollTop + pagesBox.clientHeight * 0.3) / Math.max(1, pagesBox.scrollHeight);
-    const relX = (pagesBox.scrollLeft + pagesBox.clientWidth / 2) / Math.max(1, pagesBox.scrollWidth);
-    zoom = Math.min(3, Math.max(0.5, z)); keep("zoom", zoom);
+    zoom = Math.min(4, Math.max(0.25, Math.round(z * 100) / 100)); keep("zoomAbs", zoom);
     sizePages();
     pagesBox.scrollTop = rel * pagesBox.scrollHeight - pagesBox.clientHeight * 0.3;
-    pagesBox.scrollLeft = relX * pagesBox.scrollWidth - pagesBox.clientWidth / 2;
+    centre();
   }
-  function zoomBy(dir) {
-    const i = ZOOMS.findIndex((z) => z >= zoom - 1e-6);
-    const next = dir > 0 ? ZOOMS[Math.min(ZOOMS.length - 1, (ZOOMS[i] > zoom + 1e-6 ? i : i + 1))] : ZOOMS[Math.max(0, i - 1)];
-    setZoom(next);
-  }
+  const zoomBy = (dir) => setZoom((Math.round(zoom * 20) + dir) / 20);   // steps of 5 %
+  zoomInput.addEventListener("change", () => setZoom(parseFloat(zoomInput.value) / 100));
+  zoomInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { setZoom(parseFloat(zoomInput.value) / 100); zoomInput.blur(); } });
+  pagesBox.addEventListener("scroll", () => {
+    if (pagesBox.scrollWidth > pagesBox.clientWidth) relX = (pagesBox.scrollLeft + pagesBox.clientWidth / 2) / pagesBox.scrollWidth;
+  }, { passive: true });
   pagesBox.addEventListener("wheel", (e) => { if (e.ctrlKey || e.metaKey) { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1 : -1); } }, { passive: false });
   const io = new IntersectionObserver((entries) => {
     for (const e of entries) if (e.isIntersecting) {
@@ -252,7 +259,8 @@ async function masterView(p) {
   pagesBox.append(marker);
   setPdf(pref("pdf", true)); setSide(pref("side", true));
   sizePages();
-  const ro = new ResizeObserver(() => { sizePages(); }); ro.observe(pagesBox);
+  centre();
+  const ro = new ResizeObserver(() => centre()); ro.observe(pagesBox);
 
   // no master yet: the first Scriptor run
   if (!data.versions.length) {

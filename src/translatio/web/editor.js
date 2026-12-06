@@ -1,7 +1,7 @@
 // The master editor: plain Markdown underneath, the marks made legible on top,
 // findings and notes as underlines with a bubble at their end.
 import {
-  EditorState, StateField, StateEffect, RangeSetBuilder, EditorView, Decoration, ViewPlugin,
+  EditorState, EditorSelection, StateField, StateEffect, RangeSetBuilder, EditorView, Decoration, ViewPlugin,
   WidgetType, keymap, drawSelection, hoverTooltip, defaultKeymap, history, historyKeymap,
   search, searchKeymap, highlightSelectionMatches,
 } from "./vendor/codemirror.js";
@@ -12,12 +12,13 @@ const RX = {
   page: /\[p\. [^\]\n]+\]/g,
   region: /\[region: [^\]\n]+\]/g,
   ref: /\[\^\d+\](?!:)/g,
-  italic: /(?<![\\*])\*(?![\s*])([^*\n]+?)(?<![\s\\])\*(?!\*)/g,
+  italic: /(?<![\\*])\*(?![\s*])([^*\n]+?)(?<![\s\\*])\*(?!\*)/g,
+  bold: /(?<![\\*])\*\*(?=[^\s*])([^\n]+?)(?<=[^\s\\*])\*\*(?!\*)/g,
   dnt: /<dnt>[\s\S]*?<\/dnt>/g,
 };
 const M = {
   page: Decoration.mark({ class: "t-page" }), region: Decoration.mark({ class: "t-region" }),
-  ref: Decoration.mark({ class: "t-ref" }), it: Decoration.mark({ class: "t-it" }),
+  ref: Decoration.mark({ class: "t-ref" }), it: Decoration.mark({ class: "t-it" }), b: Decoration.mark({ class: "t-b" }),
   syntax: Decoration.mark({ class: "t-syntax" }), dnt: Decoration.mark({ class: "t-dnt" }),
   defnum: Decoration.mark({ class: "t-defnum" }),
 };
@@ -47,8 +48,16 @@ function buildSyntax(view) {
         rx.lastIndex = 0;
         for (let m; (m = rx.exec(text));) ranges.push([base + m.index, base + m.index + m[0].length, deco]);
       }
+      // bold first; italics are then looked for in the text with the bold marks blanked
+      RX.bold.lastIndex = 0;
+      let rest = text;
+      for (let m; (m = RX.bold.exec(text));) {
+        const s = base + m.index, e = s + m[0].length;
+        ranges.push([s, s + 2, M.syntax], [s + 2, e - 2, M.b], [e - 2, e, M.syntax]);
+        rest = rest.slice(0, m.index) + "  " + rest.slice(m.index + 2, m.index + m[0].length - 2) + "  " + rest.slice(m.index + m[0].length);
+      }
       RX.italic.lastIndex = 0;
-      for (let m; (m = RX.italic.exec(text));) {
+      for (let m; (m = RX.italic.exec(rest));) {
         const s = base + m.index, e = s + m[0].length;
         ranges.push([s, s + 1, M.syntax], [s + 1, e - 1, M.it], [e - 1, e, M.syntax]);
       }
@@ -137,6 +146,62 @@ const flashField = StateField.define({
   provide: (f) => EditorView.decorations.from(f),
 });
 
+// ----- markup by keyboard ----------------------------------------------------
+
+// Wrap the selection (or the word at the cursor) in a mark, or take the mark
+// away if it is already there.
+function toggleMark(mark) {
+  return (view) => {
+    const { state } = view, n = mark.length;
+    const tr = state.changeByRange((r) => {
+      let { from, to } = r;
+      if (from === to) { const w = state.wordAt(from); if (w) ({ from, to } = w); }
+      // Runs of stars around the word: italics are an odd run (1 or 3), bold a run of 2 or more.
+      const run = (a, b, step) => { let k = 0; while (state.sliceDoc(a + step * k, b + step * k) === "*") k++; return k; };
+      const lb = run(from - 1, from, -1), la = run(to, to + 1, 1);
+      const has = n === 1 ? lb % 2 === 1 && la % 2 === 1 : lb >= 2 && la >= 2;
+      const inner = state.sliceDoc(from, to);
+      if (has)
+        return { changes: [{ from: from - n, to: from }, { from: to, to: to + n }], range: EditorSelection.range(from - n, to - n) };
+      if (inner.length > 2 * n && inner.startsWith(mark) && inner.endsWith(mark))
+        return { changes: [{ from, to: from + n }, { from: to - n, to }], range: EditorSelection.range(from, to - 2 * n) };
+      if (from === to)
+        return { changes: { from, insert: mark + mark }, range: EditorSelection.cursor(from + n) };
+      return { changes: [{ from, insert: mark }, { from: to, insert: mark }], range: EditorSelection.range(from + n, to + n) };
+    });
+    view.dispatch(state.update(tr, { scrollIntoView: true, userEvent: "input" }));
+    return true;
+  };
+}
+
+// Insert a page mark at the cursor: the label after the last one before it,
+// as a block of its own on an empty line, otherwise inside the paragraph.
+function insertPageMark(view) {
+  const { state } = view, at = state.selection.main.head;
+  const before = state.sliceDoc(0, at);
+  let last = null;
+  for (const m of before.matchAll(/\[p\. ([^\]\n]+)\]/g)) last = m[1];
+  const label = last == null ? "1" : /^\d+$/.test(last) ? String(+last + 1) : last + "+";
+  const line = state.doc.lineAt(at);
+  let insert = `[p. ${label}]`;
+  if (line.text.trim() === "") {
+    const prevEmpty = line.number === 1 || state.doc.line(line.number - 1).text.trim() === "";
+    const nextEmpty = line.number === state.doc.lines || state.doc.line(line.number + 1).text.trim() === "";
+    insert = (prevEmpty ? "" : "\n") + insert + (nextEmpty ? "" : "\n");
+  } else {
+    const l = state.sliceDoc(at - 1, at), r = state.sliceDoc(at, at + 1);
+    insert = (l && !/\s/.test(l) ? " " : "") + insert + (r && !/\s/.test(r) ? " " : "");
+  }
+  view.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length }, scrollIntoView: true, userEvent: "input" });
+  return true;
+}
+
+const markupKeys = [
+  { key: "Mod-i", run: toggleMark("*"), preventDefault: true },
+  { key: "Mod-b", run: toggleMark("**"), preventDefault: true },
+  { key: "Mod-Alt-p", run: insertPageMark, preventDefault: true },
+];
+
 // ----- the editor ------------------------------------------------------------
 
 export function createEditor(parent, { doc = "", onChange, onBubble, onScroll } = {}) {
@@ -146,7 +211,7 @@ export function createEditor(parent, { doc = "", onChange, onBubble, onScroll } 
       doc,
       extensions: [
         history(), drawSelection(), search({ top: true }), highlightSelectionMatches(),
-        keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]),
+        keymap.of([...markupKeys, ...defaultKeymap, ...historyKeymap, ...searchKeymap]),
         EditorView.lineWrapping, EditorView.perLineTextDirection.of(true),
         syntaxPlugin, itemsField, flashField, tips,
         EditorView.updateListener.of((u) => { if (u.docChanged && onChange) onChange(u); }),

@@ -113,7 +113,7 @@ h2 { font-size: 15px; font-weight: 600; margin: 24px 0 10px; }
 .zoom { display: inline-flex; align-items: center; gap: 0; margin-left: 4px; }
 .zoom .icon { padding: 2px 6px; font-size: 15px; }
 .zoom .ghost { padding: 2px 6px; font-size: 12px; }
-.zoom-label { min-width: 42px; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+.zoom-input { width: 58px; padding: 1px 4px; font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
 .tabs button { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .tabs button.fold { flex: 0 0 30px; }
 .pane { min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); }
@@ -170,6 +170,7 @@ h2 { font-size: 15px; font-weight: 600; margin: 24px 0 10px; }
 .t-h1 { font-size: 1.35em; } .t-h2 { font-size: 1.18em; } .t-h3 { font-size: 1.05em; }
 .t-syntax { color: var(--muted); opacity: .55; }
 .t-it { font-style: italic; }
+.t-b { font-weight: 700; }
 .t-front { color: var(--muted); font-family: var(--mono); font-size: 12px; }
 .t-region { color: var(--muted); font-family: var(--mono); font-size: 12px; }
 .t-dnt { background: var(--hint-bg); }
@@ -185,7 +186,12 @@ h2 { font-size: 15px; font-weight: 600; margin: 24px 0 10px; }
 .bubble.hint { background: var(--hint); color: var(--panel); }
 .bubble.note { background: var(--note); color: var(--panel); }
 .bubble.question { background: var(--question); color: var(--panel); }
-.cm-tooltip.t-tip { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius);
+.cm-editor .cm-tooltip { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius); }
+.cm-editor .cm-panels { background: var(--panel-2); color: var(--text); border-color: var(--line); }
+.cm-editor .cm-panels input, .cm-editor .cm-panels button { background: var(--panel); color: var(--text); border: 1px solid var(--line); background-image: none; }
+.cm-editor .cm-searchMatch { background: var(--hint-bg); outline: 1px solid var(--hint); }
+.cm-editor .cm-searchMatch-selected { background: var(--note-bg); }
+.cm-tooltip.t-tip, .cm-tooltip .t-tip { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius);
                     padding: 6px 10px; max-width: 360px; font: 13px/1.4 var(--font); box-shadow: 0 4px 14px rgba(0,0,0,.18); }
 .t-tip .k { font-size: 11px; color: var(--muted); display: block; }
 

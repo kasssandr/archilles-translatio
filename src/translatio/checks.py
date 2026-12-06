@@ -96,16 +96,20 @@ def check(text: str, sidecar: Path | None = None) -> list[dict]:
             prev = int(label)
     if sidecar and sidecar.is_file() and marks:
         model = json.loads(sidecar.read_text(encoding="utf-8"))
-        known = ({str(p["label"]) for p in model.get("pages", [])}
+        known = ({str(p["label"]) for p in model.get("pages", []) if p.get("label") is not None}
                  | {str(s["start_label"]) for s in model.get("segments", [])})
-        for label, s, e in marks:
+        # A pagination that read no labels at all cannot judge marks set by hand.
+        for label, s, e in (marks if known else []):
             if label not in known:
                 out.append(_finding("error", "page_unknown", s, e, label=label))
 
     pos = off
     for line in body.split("\n"):
-        stripped = line.replace("\\*", "")
-        if stripped.count("*") % 2 or "**" in line:
+        stripped = re.sub(r"^\s*[*-] ", "", line.replace("\\*", ""))
+        plain = re.sub(r"\*\*(?=\S)(.+?)(?<=\S)\*\*", r"\1", stripped)   # bold pairs
+        if "**" in plain:
+            out.append(_finding("error", "bold_open", pos, pos + len(line)))
+        elif plain.count("*") % 2:
             out.append(_finding("error", "italic_open", pos, pos + len(line)))
         ind = re.match(r"^( +)[-*] ", line)
         if ind and len(ind.group(1)) % 4:

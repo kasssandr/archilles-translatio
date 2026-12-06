@@ -122,16 +122,38 @@ def test_typing_zoom_divider_and_hiding(server, client, env, engine):
                                " && !document.querySelector('.middle .pane-head').innerText.includes('unsaved')")
         assert client.get(f"/api/projects/{pid}/text/master").json()["text"].rstrip().endswith("Typed by hand.")
 
-        # zoom makes the pages wider than the pane
+        # bold and italics by keyboard, a page mark by keyboard
+        page.evaluate("""() => { const v = document.querySelector('.editor-wrap').cmEditorView;
+            const i = v.state.doc.toString().indexOf('temple');
+            v.dispatch({selection: {anchor: i, head: i + 6}}); v.focus(); }""")
+        doc_of = lambda: page.evaluate("() => document.querySelector('.editor-wrap').cmEditorView.state.doc.toString()")
+        page.keyboard.press("ControlOrMeta+b")
+        assert " **temple** " in doc_of()
+        assert page.locator(".cm-content .t-b").count() >= 1
+        page.keyboard.press("ControlOrMeta+i")
+        assert " ***temple*** " in doc_of()
+        page.keyboard.press("ControlOrMeta+b")  # bold off, italics stay
+        assert " *temple* " in doc_of()
+        page.keyboard.press("ControlOrMeta+i")  # italics off
+        assert " temple " in doc_of()
+        marks = doc_of().count("[p. ")
+        page.evaluate("""() => { const v = document.querySelector('.editor-wrap').cmEditorView;
+            const i = v.state.doc.toString().indexOf('builders') + 8; v.dispatch({selection: {anchor: i}}); }""")
+        page.keyboard.press("ControlOrMeta+Alt+p")
+        assert doc_of().count("[p. ") == marks + 1
+        assert "builders [p. " in doc_of()
+
+        # zoom: typed, in steps of 5 %, and independent of the divider
         fig = page.locator(".pages figure").first
         w0 = fig.bounding_box()["width"]
-        page.get_by_role("button", name="Zoom in (Ctrl + wheel)").click()
-        page.get_by_role("button", name="Zoom in (Ctrl + wheel)").click()
-        assert fig.bounding_box()["width"] > w0 * 1.4
-        page.get_by_role("button", name="Fit", exact=True).click()
-        assert abs(fig.bounding_box()["width"] - w0) < 2
+        page.locator(".zoom-input").fill("135")
+        page.locator(".zoom-input").press("Enter")
+        w135 = fig.bounding_box()["width"]
+        assert abs(w135 - 420 * 96 / 72 * 1.35) < 3   # the sample page is 420 pt wide
+        page.get_by_role("button", name="Zoom in 5 % (Ctrl + wheel)").click()
+        assert page.locator(".zoom-input").input_value() == "140"
+        page.get_by_role("button", name="Zoom out 5 % (Ctrl + wheel)").click()
 
-        # the divider moves
         left0 = page.locator(".pane.left").bounding_box()["width"]
         sp = page.locator(".splitter").bounding_box()
         page.mouse.move(sp["x"] + 3, sp["y"] + 200)
@@ -139,6 +161,10 @@ def test_typing_zoom_divider_and_hiding(server, client, env, engine):
         page.mouse.move(sp["x"] - 200, sp["y"] + 200, steps=5)
         page.mouse.up()
         assert page.locator(".pane.left").bounding_box()["width"] < left0 - 150
+        assert abs(fig.bounding_box()["width"] - w135) < 1
+        page.get_by_role("button", name="Fit", exact=True).click()
+        assert fig.bounding_box()["width"] < w135 - 100
+        assert w0 > 0
 
         # the PDF hides and comes back; the choice survives a reload
         page.locator(".pane.left .pane-head button").first.click()

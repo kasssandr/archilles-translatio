@@ -47,3 +47,12 @@ def test_clean_master_has_no_errors():
     text = ("---\nformat_version: 0.7.0\npagination: x\ntitle: T\n---\n\n[p. 1]\n\nText [^1] and *it*.\n\n"
             "[p. 2]\n\nMore [^2] text.\n\n[^1]: One.\n[^2]: Two.\n")
     assert [f for f in checks.check(text) if f["level"] == "error"] == []
+
+
+def test_bold_and_lists_are_no_open_italics():
+    from translatio import checks
+    text = ("---\ntitle: T\n---\n\n[p. 1]\n\nA **bold** and *italic* and ***both*** word.\n\n"
+            "* a list item\n\nAn **open bold.\n")
+    codes = [f["code"] for f in checks.check(text, None)]
+    assert codes.count("bold_open") == 1
+    assert "italic_open" not in codes
