@@ -291,7 +291,10 @@ async function reviewView(p, stage) {
   let layout = [], dirty = false, saving = null, saveTimer = null, layoutTimer = null;
   const ed = createEditor(edWrap, {
     doc: data.text,
-    onChange: () => { dirty = true; status.textContent = t("unsaved"); clearTimeout(saveTimer); saveTimer = setTimeout(save, 1200); },
+    onChange: () => {
+      dirty = true; status.textContent = t("unsaved"); clearTimeout(saveTimer); saveTimer = setTimeout(save, 1200);
+      if (syn) { clearTimeout(spanTimer); spanTimer = setTimeout(refreshSpans, 400); }
+    },
     onBubble: (id) => { const n = notes.find((x) => x.id === id); showTab(n ? "notes" : "findings", id); },
     onScroll: () => syncFrom("editor"),
     onNote: () => addNote(),
@@ -341,36 +344,49 @@ async function reviewView(p, stage) {
   const onFocus = () => { if (!dirty && !saving) reload().catch(fail); };
   window.addEventListener("focus", onFocus);
 
-  // coupled scrolling
+  // coupled scrolling: against the page images (by the paragraphs' place on
+  // the page) or, in stage 4, against the template paragraph by paragraph
   async function loadLayout() { try { layout = await api.get(`/api/projects/${pid}/layout?stage=${stage}`); } catch (e) { layout = []; } }
   loadLayout();
+  let synOn = false, synLayout = [], curPar = null;
   let lockUntil = 0, lockBy = "";
-  const leftY = (par) => { const f = figs[par.pos - 1]; return f ? f.offsetTop + par.y * f.offsetHeight : 0; };
+  const lay = () => (synOn ? synLayout : layout);
+  const leftBox = () => (synOn ? synBox : pagesBox);
+  const leftY = (par) => { if (par.el) return par.el.offsetTop; const f = figs[par.pos - 1]; return f ? f.offsetTop + par.y * f.offsetHeight : 0; };
   const edH = (off) => ed.view.lineBlockAt(Math.min(off, ed.view.state.doc.length)).top;
-  function parIndex(pred) { let lo = 0, hi = layout.length - 1, k = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (pred(layout[m])) { k = m; lo = m + 1; } else hi = m - 1; } return k; }
+  function parIndex(L, pred) { let lo = 0, hi = L.length - 1, k = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (pred(L[m])) { k = m; lo = m + 1; } else hi = m - 1; } return k; }
+  function showAt(a, y) {
+    if (synOn) {
+      if (curPar !== a.el) { if (curPar) curPar.classList.remove("cur"); curPar = a.el; curPar.classList.add("cur"); }
+      document.getElementById("page-ind").textContent = a.page ? t("page_short", { page: a.page }) : "";
+    } else {
+      marker.style.top = `${y - 4}px`;
+      document.getElementById("page-ind").textContent = labelOf(a.pos) ? t("page_short", { page: labelOf(a.pos) }) : "";
+    }
+  }
   function syncFrom(src) {
-    if (!layout.length || grid.classList.contains("pdf-hidden")) return;
+    const L = lay(), box = leftBox();
+    if (!L.length || grid.classList.contains("pdf-hidden")) return;
     const now = performance.now();
     if (now < lockUntil && lockBy !== src) return;
-    const sv = ed.view.scrollDOM, rE = sv.clientHeight * 0.3, rL = pagesBox.clientHeight * 0.3;
+    const sv = ed.view.scrollDOM, rE = sv.clientHeight * 0.3, rL = box.clientHeight * 0.3;
     if (src === "editor") {
       const hRef = sv.getBoundingClientRect().top + rE - ed.view.documentTop;
       const pos = ed.view.lineBlockAtHeight(hRef).from;
-      const k = Math.max(0, parIndex((x) => x.offset <= pos)), a = layout[k], b = layout[k + 1];
+      const k = Math.max(0, parIndex(L, (x) => x.offset <= pos)), a = L[k], b = L[k + 1];
       const e0 = edH(a.offset), e1 = b ? edH(b.offset) : e0 + 60;
       const fr = Math.min(1, Math.max(0, (hRef - e0) / Math.max(1, e1 - e0)));
       const l0 = leftY(a), l1 = b ? leftY(b) : l0 + 40, y = l0 + fr * (l1 - l0);
-      marker.style.top = `${y - 4}px`;
-      document.getElementById("page-ind").textContent = labelOf(a.pos) ? t("page_short", { page: labelOf(a.pos) }) : "";
+      showAt(a, y);
       if (!coupleBox.checked) return;
       lockBy = "editor"; lockUntil = now + 150;
-      pagesBox.scrollTop = y - rL;
+      box.scrollTop = y - rL;
     } else {
-      const yRef = pagesBox.scrollTop + rL;
-      const k = Math.max(0, parIndex((x) => leftY(x) <= yRef)), a = layout[k], b = layout[k + 1];
+      const yRef = box.scrollTop + rL;
+      const k = Math.max(0, parIndex(L, (x) => leftY(x) <= yRef)), a = L[k], b = L[k + 1];
       const l0 = leftY(a), l1 = b ? leftY(b) : l0 + 40;
       const fr = Math.min(1, Math.max(0, (yRef - l0) / Math.max(1, l1 - l0)));
-      marker.style.top = `${l0 + fr * (l1 - l0) - 4}px`;
+      showAt(a, l0 + fr * (l1 - l0));
       if (!coupleBox.checked) return;
       const e0 = edH(a.offset), e1 = b ? edH(b.offset) : e0 + 60, hT = e0 + fr * (e1 - e0);
       lockBy = "pages"; lockUntil = now + 150;
@@ -380,14 +396,153 @@ async function reviewView(p, stage) {
   pagesBox.addEventListener("scroll", () => syncFrom("pages"), { passive: true });
   resync = () => syncFrom("editor");
 
+  // stage 4: the synopsis, the template beside the translation, and what can
+  // be done to one paragraph: copy it out, paste a version in, translate anew
+  const synBox = h("div", { class: "synopsis", hidden: true });
+  const synHint = h("div", { class: "syn-hint", hidden: true });
+  let syn = null, synEls = [], spans = [], spanTimer = null;
+  if (stage === "translation") {
+    left.append(synHint, synBox);
+    synBox.addEventListener("scroll", () => syncFrom("pages"), { passive: true });
+    const segBtns = {};
+    const seg = h("span", { class: "seg" },
+      segBtns.text = h("button", { title: t("syn_text_title"), onclick: () => setLeftMode("text") }, t("syn_text")),
+      segBtns.pdf = h("button", { title: t("syn_pdf_title"), onclick: () => setLeftMode("pdf") }, "PDF"));
+    pagesHead.insertBefore(seg, pagesHead.children[1]);
+    var setLeftMode = (m) => {
+      synOn = m === "text" && !!syn; keep("leftMode", m);
+      left.classList.toggle("text-mode", synOn);
+      pagesBox.hidden = synOn; synBox.hidden = !synOn;
+      segBtns.text.classList.toggle("on", synOn); segBtns.pdf.classList.toggle("on", !synOn);
+      requestAnimationFrame(() => { if (!synOn) sizePages(); resync(); });
+    };
+    try {
+      const [ps, st] = await Promise.all([api.get(`/api/projects/${pid}/translation/paragraphs`), api.get(`/api/projects/${pid}/translation/status`)]);
+      syn = ps;
+      synEls = syn.paragraphs.map((x, i) => {
+        const acts = x.marks_only ? null : h("span", { class: "syn-acts" },
+          h("button", { class: "icon", title: t("syn_copy"), "aria-label": t("syn_copy"), onclick: (e) => { e.stopPropagation(); copyPar(i); } }, "⧉"),
+          h("button", { class: "icon", title: t("syn_paste"), "aria-label": t("syn_paste"), onclick: (e) => { e.stopPropagation(); pasteDialog(i); } }, "⇲"),
+          h("button", { class: "icon", title: t("syn_redo"), "aria-label": t("syn_redo"), onclick: (e) => { e.stopPropagation(); redoDialog(i); } }, "↻"));
+        const el = h("div", { class: `syn-par ${x.marks_only ? "marks-only" : ""} ${x.status === "failed" ? "failed" : ""}`, "data-i": i,
+          onclick: () => { const sp = spans[i]; if (sp && spans.length === syn.paragraphs.length) ed.reveal(sp.from, sp.to); } },
+          h("div", { class: "syn-text", html: mdHtml(x.src) }), acts);
+        synBox.append(el);
+        return el;
+      });
+      if (st.run && st.run.outdated) synHint.append(h("div", {}, t("syn_outdated", { n: st.run.changed })),
+        h("button", { class: "small", onclick: translateDialog }, t("syn_outdated_go")));
+      refreshSpans();
+      setLeftMode(pref("leftMode", "text"));
+    } catch (e) { fail(e); }
+  }
+  function refreshSpans() {
+    if (!syn) return;
+    const text = ed.text();
+    spans = parSpans(text);
+    const ok = spans.length === syn.paragraphs.length;
+    synBox.classList.toggle("locked", !ok);
+    synHint.querySelector(".count")?.remove();
+    if (!ok) synHint.prepend(h("div", { class: "count" }, t("syn_count", { now: spans.length, source: syn.paragraphs.length })));
+    synHint.hidden = !synHint.childNodes.length;
+    const n = Math.min(spans.length, synEls.length);
+    synLayout = [];
+    for (let i = 0; i < n; i++) synLayout.push({ offset: spans[i].from, el: synEls[i], page: pageLabelAt(text, spans[i].from) });
+  }
+  const parOk = () => { refreshSpans(); if (spans.length !== syn.paragraphs.length) { toast(t("syn_count", { now: spans.length, source: syn.paragraphs.length }), true); return false; } return true; };
+  function putPar(i, text) {
+    if (!parOk()) return;
+    const sp = spans[i];
+    ed.replace(sp.from, sp.to, text.trim());
+    refreshSpans();
+    ed.reveal(sp.from, sp.from + text.trim().length);
+    toast(t("syn_applied", { n: i + 1 }));
+  }
+  async function copyPar(i) {
+    const txt = syn.paragraphs[i].plain;
+    try { await navigator.clipboard.writeText(txt); }
+    catch (_) { const ta = h("textarea", {}, txt); document.body.append(ta); ta.select(); document.execCommand("copy"); ta.remove(); }
+    toast(t("syn_copied", { n: i + 1 }));
+  }
+  function issueList(found) {
+    return found && found.length ? h("ul", { class: "small issues" }, found.map((f) => h("li", {}, finding(f)))) : null;
+  }
+  function pasteDialog(i) {
+    if (!parOk()) return;
+    const ta = h("textarea", { rows: 7, placeholder: t("paste_here") });
+    const info = h("div", { class: "small" });
+    let checked = null;
+    const setMarks = async () => {
+      const r = await api.post(`/api/projects/${pid}/translation/paragraphs/${i}/paste`, { text: ta.value });
+      ta.value = r.text; checked = r.text;
+      info.innerHTML = "";
+      info.append(r.placed ? h("div", { class: "muted" }, t("paste_placed", { n: r.placed })) : null, issueList(r.issues));
+    };
+    modal((close) => h("div", { class: "wide-modal" }, h("h2", {}, t("paste_title", { n: i + 1 })),
+      h("p", { class: "muted small" }, t("paste_body")),
+      h("div", { class: "syn-src small" }, syn.paragraphs[i].plain),
+      ta, info,
+      h("div", { class: "actions" },
+        h("button", { class: "primary", onclick: async () => {
+          try { if (!ta.value.trim()) return; if (ta.value !== checked) await setMarks(); putPar(i, ta.value); close(); } catch (e) { fail(e); }
+        } }, t("take")),
+        h("button", { onclick: () => setMarks().catch(fail) }, t("paste_marks")),
+        navigator.clipboard && navigator.clipboard.readText ? h("button", { class: "ghost", onclick: async () => {
+          try { ta.value = await navigator.clipboard.readText(); } catch (e) { fail(e); } } }, t("paste_from_clip")) : null,
+        h("button", { class: "ghost", onclick: close }, t("cancel")))));
+  }
+  async function redoDialog(i) {
+    if (!parOk()) return;
+    let s;
+    try { s = await api.get("/api/settings"); } catch (e) { return fail(e); }
+    const current = ed.text().slice(spans[i].from, spans[i].to);
+    const note = h("textarea", { rows: 2, placeholder: t("redo_note") });
+    const prov = h("select", {}, ["gemini", "anthropic", "openai"].map((v) =>
+      h("option", { value: v, selected: s.tasks.translation.provider === v }, PROVIDER_NAMES[v] + (s.providers[v].has_key || v === "openai" ? "" : ` (${t("no_key")})`))));
+    const model = h("input", { value: s.tasks.translation.model });
+    const est = h("p", { class: "small muted" });
+    const result = h("div", {});
+    const body = () => ({ note: note.value, current, provider: prov.value, model: model.value.trim() });
+    let estTimer = null;
+    const estimate = () => { clearTimeout(estTimer); estTimer = setTimeout(async () => {
+      try { const e = await api.post(`/api/projects/${pid}/translation/paragraphs/${i}/estimate`, body());
+        est.textContent = t("redo_est", { model: e.model, provider: PROVIDER_NAMES[e.provider] || e.provider, tin: fmt(e.tokens_in), tout: fmt(e.tokens_out) })
+          + (e.cost_usd != null ? " " + t("estimate_cost", { cost: e.cost_usd }) : "");
+      } catch (e) { est.textContent = e.message; } }, 250); };
+    note.addEventListener("input", estimate); prov.addEventListener("change", estimate); model.addEventListener("input", estimate);
+    estimate();
+    let goBtn;
+    const go = async () => {
+      goBtn.disabled = true; goBtn.textContent = t("redo_running");
+      try {
+        const r = await api.post(`/api/projects/${pid}/translation/paragraphs/${i}/translate`, body());
+        const out = h("textarea", { rows: 7 }); out.value = r.text;
+        result.innerHTML = "";
+        result.append(h("div", { class: "redo-cmp" },
+          h("div", {}, h("div", { class: "small muted" }, t("syn_now")), h("div", { class: "syn-src small" }, current)),
+          h("div", {}, h("div", { class: "small muted" }, `${t("syn_new")} · ${r.model}`), out)),
+          issueList(r.issues),
+          h("div", { class: "actions" }, h("button", { class: "primary", onclick: () => { putPar(i, out.value); closeIt(); } }, t("take"))));
+      } catch (e) { fail(e); }
+      goBtn.disabled = false; goBtn.textContent = result.childNodes.length ? t("redo_again") : t("redo_go");
+    };
+    let closeIt;
+    modal((close) => { closeIt = close; return h("div", { class: "wide-modal" }, h("h2", {}, t("redo_title", { n: i + 1 })),
+      h("div", { class: "syn-src small" }, syn.paragraphs[i].plain),
+      note, h("div", { class: "row redo-model" }, prov, model), est,
+      h("div", { class: "actions" }, goBtn = h("button", { class: "primary", onclick: go }, t("redo_go")),
+        h("button", { class: "ghost", onclick: close }, t("close"))),
+      result); });
+  }
+
   // buttons
-  headBtns.append(
+  headBtns.append(...[
     h("button", { onclick: addNote, title: keysFor(t("note_key")) }, t("note_add")),
     stage === "master" ? h("button", { onclick: correctionDialog }, t("correction")) : null,
     h("button", { onclick: holdVersion, title: t("hold_version") }, t("hold_version")),
     h("span", { class: "spacer" }), status,
     h("button", { class: "primary", onclick: closeThisStage }, t("close_short")),
-    showSideBtn);
+    showSideBtn].filter(Boolean));   // append() would write a null out as the word
 
   async function holdVersion() {
     try {
@@ -791,6 +946,42 @@ async function reviewView(p, stage) {
     window.removeEventListener("focus", onFocus); io.disconnect(); ro.disconnect();
     await flush();
   };
+}
+
+// ----- the synopsis's helpers --------------------------------------------------
+
+// The paragraphs of a text as the server splits them: after the front matter,
+// blocks between blank lines.
+function parSpans(text) {
+  const fm = /^---\n[\s\S]*?\n---\n/.exec(text);
+  let pos = fm ? fm[0].length : 0;
+  const out = [], re = /\n{2,}/g;
+  re.lastIndex = pos;
+  for (;;) {
+    const m = re.exec(text), end = m ? m.index : text.length;
+    let a = pos, b = end;
+    while (a < b && text[a] === "\n") a++;
+    while (b > a && text[b - 1] === "\n") b--;
+    if (text.slice(a, b).trim()) out.push({ from: a, to: b });
+    if (!m) break;
+    pos = m.index + m[0].length;
+  }
+  return out;
+}
+
+// A template paragraph made legible, its marks kept visible.
+function mdHtml(src) {
+  let s = src.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  s = s.replace(/&lt;dnt&gt;([\s\S]*?)&lt;\/dnt&gt;/g, '<span class="s-dnt">$1</span>')
+    .replace(/^\s*\[\^(\d+)\]:/, '<span class="s-defnum">$1</span>')
+    .replace(/\[\^(\d+)\]/g, '<sup class="s-ref">$1</sup>')
+    .replace(/\[p\. ([^\]\n]+)\](\{#[^}\n]*\})?/g, '<span class="s-page">p. $1</span>')
+    .replace(/\[region: ([^\]\n]+)\]/g, '<span class="s-page">$1</span>')
+    .replace(/\*\*(?=\S)([^\n]+?)\*\*/g, "<b>$1</b>")
+    .replace(/(?<![\\*])\*(?![\s*])([^*\n]+?)\*(?!\*)/g, "<i>$1</i>");
+  const hm = /^(#{1,6}) /.exec(s);
+  if (hm) s = `<span class="s-h s-h${Math.min(hm[1].length, 3)}">${s.slice(hm[0].length)}</span>`;
+  return s.replace(/\n/g, "<br>");
 }
 
 // ----- settings --------------------------------------------------------------

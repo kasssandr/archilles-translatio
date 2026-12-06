@@ -99,13 +99,42 @@ def _save_run(project: Project, run: dict) -> None:
         _run_path(project).write_text(json.dumps(run, indent=1, ensure_ascii=False), encoding="utf-8")
 
 
-def _new_run(project: Project) -> dict:
+def _new_run(project: Project, prev: dict | None = None) -> dict:
+    """A run over the present template. With ``prev``, the run of an earlier
+    template, every paragraph whose source is unchanged keeps its
+    translation, as it stands in the working copy (with the person's edits),
+    and only what changed is sent again."""
     text, n = _source(project)
     front, pars = split(text)
+    carry: dict[str, list[str]] = {}
+    if prev:
+        _, now_pars = split(project.working_text(STAGE))
+        outs = (now_pars if len(now_pars) == len(prev["segments"])
+                else [x["out"] for x in prev["segments"]])
+        for x, out in zip(prev["segments"], outs):
+            if out is not None and x["status"] in ("done", "kept"):
+                carry.setdefault(x["src"], []).append(out)
+    segs = []
+    for p in pars:
+        if not _todo(p):
+            segs.append({"src": p, "out": p, "status": "kept", "issues": []})
+        elif carry.get(p):
+            out = carry[p].pop(0)
+            segs.append({"src": p, "out": out, "status": "done", "issues": issues(DNT_TAG.sub("", p), out),
+                         "carried": True})
+        else:
+            segs.append({"src": p, "out": None, "status": "todo", "issues": []})
     return {"template": n, "template_sha": sha(text), "front": front, "started": now(),
-            "briefing": template.briefing(project), "model": None,
-            "segments": [{"src": p, "out": None if _todo(p) else p, "status": "todo" if _todo(p) else "kept",
-                          "issues": []} for p in pars]}
+            "briefing": template.briefing(project), "model": None, "segments": segs}
+
+
+def current_run(project: Project) -> dict:
+    """The run to go on with: the saved one while its template stands,
+    otherwise a new one that carries over what did not change."""
+    run_ = load_run(project)
+    if run_ and run_["template_sha"] == sha(_source(project)[0]):
+        return run_
+    return _new_run(project, run_)
 
 
 def status(project: Project) -> dict:
@@ -118,17 +147,19 @@ def status(project: Project) -> dict:
         return {"run": None, "ready": True, "template": n}
     segs = run["segments"]
     done = sum(s["status"] in ("done", "kept") for s in segs)
+    outdated = run["template_sha"] != sha(text)
+    changed = sum(x["status"] == "todo" for x in _new_run(project, run)["segments"]) if outdated else 0
     return {"run": {"template": run["template"], "started": run["started"], "model": run.get("model"),
                     "total": len(segs), "done": done, "failed": sum(s["status"] == "failed" for s in segs),
                     "issues": sum(bool(s["issues"]) for s in segs),
-                    "outdated": run["template_sha"] != sha(text), "stopped": run.get("stopped")},
+                    "outdated": outdated, "changed": changed, "stopped": run.get("stopped")},
             "ready": True, "template": n}
 
 
 def estimate(project: Project) -> dict:
     s = settings.load()
     task = s["tasks"]["translation"]
-    run = load_run(project) or _new_run(project)
+    run = current_run(project)
     todo = [x["src"] for x in run["segments"] if x["status"] in ("todo", "failed")]
     batches = len(_batches(list(range(len(todo))), todo))
     sysp = run["briefing"] + RULES
@@ -218,9 +249,7 @@ def run(project: Project, job: Job) -> dict:
     s = settings.load()
     task = s["tasks"]["translation"]
     conf = s["providers"][task["provider"]]
-    run_ = load_run(project)
-    if not run_ or run_["template_sha"] != sha(_source(project)[0]):
-        run_ = _new_run(project)
+    run_ = current_run(project)
     run_["model"] = task["model"]
     system = run_["briefing"] + RULES
     segs = run_["segments"]
@@ -293,7 +322,7 @@ def assemble(project: Project, fill_with_source: bool = False) -> int:
             kept += 1
         else:
             pars.append(x["out"])
-    text = run_["front"] + "\n\n".join(DNT_TAG.sub("", p) for p in pars) + "\n"
+    text = run_["front"] + ("\n" if run_["front"] else "") + "\n\n".join(DNT_TAG.sub("", p) for p in pars) + "\n"
     if project.latest(STAGE):
         project.commit_working(STAGE, label="before a new translation")
     label = f"translation of template v{run_['template']:03d}" + (f", {kept} paragraphs in the original" if kept else "")
@@ -323,3 +352,182 @@ def findings(project: Project, text: str) -> list[dict]:
             out.append({"id": sha(f"{it['code']}|{par[:60]}")[:10], "level": "error", "code": it["code"],
                         "start": max(at, 0), "end": max(at, 0) + len(par), "params": it["params"]})
     return out
+
+
+# ----- one paragraph: the synopsis, a new translation, a version from outside ---
+
+MARK = re.compile(r"\[\^\d+\](?!:)|\[p\. [^\]\n]+\](?:\{#[^}\n]*\})?")
+DEF_PREFIX = re.compile(r"^\s*(\[\^\d+\]:)\s*")
+# A sentence ends after . ! ? … : ; and any closing quote or bracket.
+SENTENCE_END = re.compile(r"[.!?…:;][\"”’»)\]]*(?=\s|$)")
+
+
+def plain(src: str) -> str:
+    """A paragraph as it goes to a translator by hand: no note references,
+    no page marks, no protection tags, no note number in front."""
+    s = DEF_PREFIX.sub("", DNT_TAG.sub("", src), count=1)
+    s = MARK.sub("", s)
+    s = re.sub(r"[ \t]{2,}", " ", s)
+    s = re.sub(r" +([.,;:!?])", r"\1", s)
+    return s.strip()
+
+
+def paragraphs(project: Project) -> dict:
+    """The source side of the synopsis: the template's paragraphs as the
+    translation run took them, one to one with the translation's."""
+    run_ = load_run(project)
+    if not run_:
+        return {"paragraphs": [], "outdated": False}
+    outdated = run_["template_sha"] != sha(_source(project)[0])
+    return {"outdated": outdated,
+            "paragraphs": [{"src": x["src"], "plain": plain(x["src"]), "status": x["status"],
+                            "marks_only": x["status"] == "kept"} for x in run_["segments"]]}
+
+
+def _segment(project: Project, i: int) -> tuple[dict, dict]:
+    run_ = load_run(project)
+    if not run_:
+        raise ProjectError("nothing translated yet")
+    if not 0 <= i < len(run_["segments"]):
+        raise ProjectError(f"no paragraph {i + 1}")
+    return run_, run_["segments"][i]
+
+
+def _boundaries(text: str) -> list[int]:
+    return [0] + [m.end() for m in SENTENCE_END.finditer(text) if m.end() < len(text.rstrip())] + [len(text)]
+
+
+def _snap(text: str, at: int, gap: bool = False) -> int:
+    """The nearest place right after a word (a note reference), or with
+    ``gap`` the nearest space between words (a page mark); either end will do."""
+    at = max(0, min(len(text), at))
+    best = None
+    for d in range(0, len(text) + 1):
+        for j in (at - d, at + d):
+            if 0 < j < len(text) and (text[j].isspace() if gap else
+                                      not text[j - 1].isspace() and (text[j].isspace() or text[j] in ".,;:!?)]»”’\"")):
+                best = j
+                break
+            if j in (0, len(text)):
+                best = j
+                break
+        if best is not None:
+            return best
+    return at
+
+
+def restore_marks(src: str, text: str) -> tuple[str, int]:
+    """Put the source paragraph's note references and page marks into a
+    translation made without them (by hand, in another program). A mark at
+    a sentence end goes to the same sentence end when both have as many
+    sentences; otherwise to the same share of the length, after a word.
+    Returns the text and how many marks were set this way."""
+    text = text.strip()
+    bare_src = DNT_TAG.sub("", src)
+    if not issues(bare_src, text):
+        return text, 0
+    d = DEF_PREFIX.match(bare_src)
+    body_src = bare_src[d.end():] if d else bare_src
+    text = DEF_PREFIX.sub("", MARK.sub("", text), count=1).strip()
+    text = re.sub(r"[ \t]{2,}", " ", text)
+
+    marks, pieces, last = [], [], 0          # each mark at its place in the source without marks
+    for m in MARK.finditer(body_src):
+        pieces.append(body_src[last:m.start()])
+        marks.append((len("".join(pieces)), m.group(0)))
+        last = m.end()
+    stripped = "".join(pieces) + body_src[last:]
+    b_src, b_out = _boundaries(stripped), _boundaries(text)
+    if len(b_src) != len(b_out):
+        b_src, b_out = [0, len(stripped)], [0, len(text)]
+
+    placed, floor = [], 0
+    for pos, mark in marks:
+        if pos in b_src:                                 # at a sentence end, or at either end
+            at = b_out[b_src.index(pos)]
+        else:
+            k = max(i for i, b in enumerate(b_src[:-1]) if b <= pos)
+            share = (pos - b_src[k]) / max(1, b_src[k + 1] - b_src[k])
+            at = _snap(text, round(b_out[k] + share * (b_out[k + 1] - b_out[k])), gap=mark.startswith("[p."))
+        at = max(at, floor)
+        floor = at
+        placed.append((at, mark))
+
+    out, last = [], 0
+    for at, mark in placed:
+        before = text[last:at]
+        out.append(before)
+        if mark.startswith("[p."):                     # a page mark stands apart by spaces
+            left = "" if not "".join(out).strip() or "".join(out).endswith((" ", "\n")) else " "
+            out.append(left + mark + ("" if at >= len(text) or text[at].isspace() else " "))
+        else:
+            out.append(mark)
+        last = at
+    out.append(text[last:])
+    result = "".join(out).strip()
+    if d:
+        result = f"{d.group(1)} {result}"
+    return result, len(marks) + (1 if d else 0)
+
+
+def paste(project: Project, i: int, text: str) -> dict:
+    _, seg = _segment(project, i)
+    out, placed = restore_marks(seg["src"], text)
+    return {"text": out, "placed": placed, "issues": issues(DNT_TAG.sub("", seg["src"]), out)}
+
+
+def _paragraph_call(project: Project, seg: dict, note: str, current: str, provider: str | None,
+                    model: str | None):
+    s = settings.load()
+    task = dict(s["tasks"]["translation"])
+    if provider:
+        task["provider"] = provider
+    if model:
+        task["model"] = model
+    if task["provider"] not in s["providers"]:
+        raise ProjectError(f"unknown provider {task['provider']!r}")
+    run_ = load_run(project)
+    system = run_["briefing"] + RULES
+    if note.strip():
+        system += ("\nThe reader asks for a new translation of this one paragraph."
+                   f"\nTheir remark, to be followed: {note.strip()}\n")
+        if current.strip():
+            system += f"\nThe earlier translation, for reference only (do not return it):\n{current.strip()}\n"
+    return s, task, system
+
+
+def estimate_paragraph(project: Project, i: int, note: str = "", current: str = "",
+                       provider: str | None = None, model: str | None = None) -> dict:
+    _, seg = _segment(project, i)
+    s, task, system = _paragraph_call(project, seg, note, current, provider, model)
+    tin = models.estimate_tokens(system + seg["src"])
+    tout = round(models.estimate_tokens(seg["src"]) * 1.2)
+    price = s["prices"].get(task["model"])
+    return {"tokens_in": tin, "tokens_out": tout, "provider": task["provider"], "model": task["model"],
+            "cost_usd": round((tin * price[0] + tout * price[1]) / 1e6, 5) if price else None}
+
+
+def retranslate(project: Project, i: int, note: str = "", current: str = "",
+                provider: str | None = None, model: str | None = None) -> dict:
+    """One paragraph translated anew, with the person's remark and, if they
+    choose, another model. The result is a proposal: it goes into the text
+    only when the person takes it; the run keeps it as an alternative."""
+    run_, seg = _segment(project, i)
+    s, task, system = _paragraph_call(project, seg, note, current, provider, model)
+    reply = _send(task, s["providers"][task["provider"]], system, seg["src"])
+    parts = [p.strip() for p in SPLIT.split(reply.text.strip()) if p.strip()]
+    if not parts:
+        raise ProjectError("the model gave back nothing")
+    out, cleaned = clean(seg["src"], "\n\n".join(parts))
+    out = DNT_TAG.sub("", out)
+    found = issues(DNT_TAG.sub("", seg["src"]), out)
+    with project.lock:                       # a run may have saved meanwhile
+        fresh = load_run(project)
+        if fresh and fresh["template_sha"] == run_["template_sha"] and i < len(fresh["segments"]):
+            fresh["segments"][i].setdefault("alternatives", []).append(
+                {"at": now(), "model": task["model"], "note": note.strip(), "out": out})
+            _save_run(project, fresh)
+    project.log("paragraph_translated", n=i + 1, model=task["model"], tokens_in=reply.tokens_in,
+                tokens_out=reply.tokens_out)
+    return {"text": out, "issues": found, "cleaned": cleaned, "model": task["model"],
+            "tokens_in": reply.tokens_in, "tokens_out": reply.tokens_out}

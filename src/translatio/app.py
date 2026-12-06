@@ -445,6 +445,51 @@ def translation_run(pid: str):
     return job.public()
 
 
+@app.get("/api/projects/{pid}/translation/paragraphs")
+def translation_paragraphs(pid: str):
+    return translate.paragraphs(_project(pid))
+
+
+class Paragraph(BaseModel):
+    note: str = ""
+    current: str = ""
+    provider: str | None = None
+    model: str | None = None
+
+
+@app.post("/api/projects/{pid}/translation/paragraphs/{i}/estimate")
+def translation_paragraph_estimate(pid: str, i: int, body: Paragraph):
+    try:
+        return translate.estimate_paragraph(_project(pid), i, body.note, body.current, body.provider, body.model)
+    except ProjectError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/projects/{pid}/translation/paragraphs/{i}/translate")
+def translation_paragraph(pid: str, i: int, body: Paragraph):
+    from translatio import models
+    try:
+        return translate.retranslate(_project(pid), i, body.note, body.current, body.provider, body.model)
+    except models.QuotaError as e:
+        raise HTTPException(429, str(e))
+    except models.ModelError as e:
+        raise HTTPException(502, str(e))
+    except ProjectError as e:
+        raise HTTPException(400, str(e))
+
+
+class Paste(BaseModel):
+    text: str
+
+
+@app.post("/api/projects/{pid}/translation/paragraphs/{i}/paste")
+def translation_paste(pid: str, i: int, body: Paste):
+    try:
+        return translate.paste(_project(pid), i, body.text)
+    except ProjectError as e:
+        raise HTTPException(400, str(e))
+
+
 class Assemble(BaseModel):
     fill_with_source: bool = False
 

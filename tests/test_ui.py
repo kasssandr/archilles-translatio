@@ -273,3 +273,66 @@ def test_translation_stage(server, client, env, engine, monkeypatch):
         assert "<dnt>" not in page.locator(".cm-content").inner_text()
         browser.close()
         assert errors == []
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_synopsis_paste_and_translate_anew(server, client, env, engine, monkeypatch):
+    from translatio import models, translate
+    from test_api import _to_template
+    pid = _to_template(client, env)
+
+    def fake(provider, conf, model, system, parts, **kw):
+        if "Their remark" in system:
+            return models.Reply("Der Senat versammelte sich in der Basilika.[^2]", 1, 1)
+        batch = translate.SPLIT.split(parts[-1]["text"])
+        out = [p.replace(": ", ": DE ", 1) if p.startswith("[^") else "DE " + p for p in batch]
+        return models.Reply("\n\n===PARAGRAPH_BREAK===\n\n".join(out), 10, 10)
+
+    monkeypatch.setattr(models, "complete", fake)
+    wait(client, client.post(f"/api/projects/{pid}/translation/run").json()["id"])
+    n = len(client.get(f"/api/projects/{pid}/translation/paragraphs").json()["paragraphs"])
+    with pw_api.sync_playwright() as pw:
+        try:
+            browser = getattr(pw, engine).launch()
+        except Exception as e:
+            pytest.skip(f"{engine} not available: {e}")
+        page = browser.new_page(viewport={"width": 1400, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("localStorage.setItem('translatio.lang','en')")
+        page.goto(f"{server}/#/p/{pid}/translation")
+        page.wait_for_selector(".synopsis .syn-par")
+        assert "null" not in page.locator(".middle .pane-head").inner_text()
+        assert page.locator(".syn-par").count() == n
+        assert page.locator(".synopsis").is_visible() and not page.locator(".pages").is_visible()
+        assert page.locator(".syn-par sup.s-ref").count() >= 2
+
+        # paste a version from elsewhere: the note reference comes back
+        old = page.locator(".syn-par", has_text="The old temple stood")
+        old.hover()
+        old.get_by_role("button", name="Paste a translation made elsewhere").click()
+        page.locator(".modal textarea").fill("Der alte Tempel stand am Hafen. Seine Erbauer kamen von weit her.")
+        page.get_by_role("button", name="Take it").click()
+        page.wait_for_function("() => document.querySelector('.cm-content').innerText.includes('am Hafen.[^1] Seine Erbauer')")
+
+        # one paragraph anew, with a remark
+        sen = page.locator(".syn-par", has_text="The senate met")
+        sen.hover()
+        sen.get_by_role("button", name="Translate this paragraph anew").click()
+        page.locator(".modal textarea").first.fill("less stiff")
+        page.wait_for_selector(".modal p.small.muted >> text=One request")
+        page.get_by_role("button", name="Translate", exact=True).click()
+        page.get_by_role("button", name="Take it").click()
+        page.wait_for_function("() => document.querySelector('.cm-content').innerText.includes('versammelte sich in der Basilika')")
+        assert "DE The senate met" not in page.locator(".cm-content").inner_text()
+
+        # the left pane switches to the page images and back
+        page.locator(".seg button", has_text="PDF").click()
+        assert page.locator(".pages").is_visible() and not page.locator(".synopsis").is_visible()
+        page.locator(".seg button", has_text="Original").click()
+        assert page.locator(".synopsis").is_visible()
+        page.wait_for_timeout(1600)       # autosave
+        browser.close()
+        assert errors == []
+    text = client.get(f"/api/projects/{pid}/text/translation").json()["text"]
+    assert "am Hafen.[^1] Seine Erbauer" in text and "versammelte sich in der Basilika.[^2]" in text

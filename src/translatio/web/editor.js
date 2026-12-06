@@ -236,6 +236,9 @@ export function createEditor(parent, { doc = "", onChange, onBubble, onScroll, o
     setDoc(text) {
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
     },
+    replace(from, to, text) {
+      view.dispatch({ changes: { from, to, insert: text }, userEvent: "input" });
+    },
     setItems(items) { view.dispatch({ effects: setItems.of(items) }); },
     selection() { const r = view.state.selection.main; return { from: r.from, to: r.to }; },
     reveal(from, to = from) {

@@ -249,3 +249,40 @@ pre.briefing { white-space: pre-wrap; font: 12px/1.5 var(--mono); background: va
 .prep .variants { padding-left: 24px; display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 12px; color: var(--muted); }
 .prep .variant { cursor: pointer; }
 .prep .variant:hover { color: var(--text); text-decoration: underline; }
+
+/* stage 4: the synopsis, the template beside the translation */
+.seg { display: inline-flex; }
+.seg button { border-radius: 0; padding: 2px 9px; font-size: 12px; }
+.seg button:first-child { border-radius: var(--radius) 0 0 var(--radius); }
+.seg button:last-child { border-radius: 0 var(--radius) var(--radius) 0; margin-left: -1px; }
+.seg button.on { background: var(--panel-2); color: var(--text); font-weight: 600; }
+.left.text-mode .zoom, .left.text-mode .stat { display: none; }
+.synopsis { flex: 1; overflow: auto; position: relative; background: var(--panel); padding: 12px 14px 45vh; line-height: 1.55; }
+.syn-par { position: relative; padding: 6px 10px; border-left: 3px solid transparent; border-radius: 0 var(--radius) var(--radius) 0;
+           margin-bottom: 10px; cursor: pointer; }
+.syn-par:hover { background: var(--panel-2); }
+.syn-par.cur { border-left-color: var(--accent); }
+.syn-par.marks-only { color: var(--muted); font-size: 12px; padding-top: 0; padding-bottom: 0; margin-bottom: 6px; }
+.syn-par.failed { border-left-color: var(--error); }
+.syn-acts { position: absolute; top: 2px; right: 2px; display: none; gap: 0; background: var(--panel); border: 1px solid var(--line);
+            border-radius: var(--radius); }
+.syn-acts button.icon { padding: 1px 7px; font-size: 14px; }
+.syn-par:hover .syn-acts, .syn-par:focus-within .syn-acts { display: flex; }
+.synopsis.locked .syn-acts { display: none !important; }
+.s-ref { color: var(--accent); font-size: .72em; }
+.s-defnum { color: var(--accent); font-weight: 600; margin-right: 6px; }
+.s-page { font-size: 11px; color: var(--muted); background: var(--mark-bg); border-radius: 3px; padding: 0 4px; }
+.s-dnt { background: var(--hint-bg); border-radius: 2px; }
+.s-h { font-weight: 650; }
+.s-h1 { font-size: 1.25em; } .s-h2 { font-size: 1.1em; }
+.syn-hint { padding: 8px 12px; background: var(--hint-bg); color: var(--text); font-size: 12px; border-bottom: 1px solid var(--line);
+            display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.syn-hint button { padding: 2px 10px; font-size: 12px; }
+.syn-src { background: var(--panel-2); border-radius: var(--radius); padding: 8px 10px; margin: 8px 0; white-space: pre-wrap;
+           max-height: 30vh; overflow: auto; }
+.wide-modal textarea { width: 100%; }
+.redo-model { display: flex; gap: 8px; margin-top: 8px; }
+.redo-model input { flex: 1; }
+.redo-cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+.redo-cmp textarea { min-height: 100%; }
+.issues { color: var(--error); margin: 6px 0; padding-left: 18px; }

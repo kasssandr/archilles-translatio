@@ -294,3 +294,113 @@ def test_a_wrong_paragraph_count_halves_the_batch(client, env, monkeypatch):
     n = seen[0]
     assert n > 1 and seen[1] == n // 2 and seen[-1] == 1 and len(seen) < 2 * n
     assert "everything at once" not in client.get(f"/api/projects/{pid}/text/translation").json()["text"]
+
+
+def _translated(client, env, monkeypatch):
+    from translatio import models, translate
+    pid = _to_template(client, env)
+
+    def fake(provider, conf, model, system, parts, **kw):
+        batch = translate.SPLIT.split(parts[-1]["text"])
+        out = [p.replace(": ", ": DE ", 1) if p.startswith("[^") else "DE " + p for p in batch]
+        return models.Reply("\n\n===PARAGRAPH_BREAK===\n\n".join(out), 10, 10)
+
+    monkeypatch.setattr(models, "complete", fake)
+    wait(client, client.post(f"/api/projects/{pid}/translation/run").json()["id"])
+    return pid
+
+
+def test_the_translation_keeps_a_blank_line_after_the_header(client, env, monkeypatch):
+    pid = _translated(client, env, monkeypatch)
+    text = client.get(f"/api/projects/{pid}/text/translation").json()["text"]
+    assert "---\n\n[p. 11]" in text
+
+
+def test_synopsis_paragraphs_one_to_one(client, env, monkeypatch):
+    from translatio import translate
+    pid = _translated(client, env, monkeypatch)
+    syn = client.get(f"/api/projects/{pid}/translation/paragraphs").json()
+    _, pars = translate.split(client.get(f"/api/projects/{pid}/text/translation").json()["text"])
+    assert len(syn["paragraphs"]) == len(pars) and not syn["outdated"]
+    first = next(x for x in syn["paragraphs"] if "harbour" in x["src"] and not x["src"].startswith("[^"))
+    assert "[^1]" in first["src"] and first["plain"] == "The old temple stood by the harbour. Its builders came from afar."
+    assert [x for x in syn["paragraphs"] if x["marks_only"]][0]["src"] == "[p. 11]"
+    strabo = next(x for x in syn["paragraphs"] if "Strabo" in x["src"])
+    assert "<dnt>" not in strabo["plain"]
+
+
+def test_one_paragraph_anew_with_a_remark_and_another_model(client, env, monkeypatch):
+    from translatio import models, settings
+    pid = _translated(client, env, monkeypatch)
+    settings.save({"providers": {"anthropic": {"api_key": "k"}}})
+    seen = {}
+
+    def fake(provider, conf, model, system, parts, **kw):
+        seen.update(provider=provider, model=model, system=system, text=parts[-1]["text"])
+        return models.Reply("Der Senat versammelte sich in der Basilika.[^2]", 7, 9)
+
+    monkeypatch.setattr(models, "complete", fake)
+    syn = client.get(f"/api/projects/{pid}/translation/paragraphs").json()["paragraphs"]
+    i = next(k for k, x in enumerate(syn) if x["src"].startswith("The senate"))
+    est = client.post(f"/api/projects/{pid}/translation/paragraphs/{i}/estimate",
+                      json={"note": "less stiff", "provider": "anthropic", "model": "claude-x"}).json()
+    assert est["model"] == "claude-x" and est["tokens_in"] > 0
+    before = client.get(f"/api/projects/{pid}/text/translation").json()["text"]
+    r = client.post(f"/api/projects/{pid}/translation/paragraphs/{i}/translate",
+                    json={"note": "less stiff", "current": "DE The senate met", "provider": "anthropic",
+                          "model": "claude-x"}).json()
+    assert r["text"] == "Der Senat versammelte sich in der Basilika.[^2]" and r["issues"] == []
+    assert seen["provider"] == "anthropic" and seen["model"] == "claude-x"
+    assert "less stiff" in seen["system"] and "DE The senate met" in seen["system"]
+    assert seen["text"].startswith("The senate met")
+    # a proposal only: the text is untouched until the person takes it
+    assert client.get(f"/api/projects/{pid}/text/translation").json()["text"] == before
+
+    def quota(*a, **kw):
+        raise models.QuotaError("HTTP 429: per day")
+    monkeypatch.setattr(models, "complete", quota)
+    assert client.post(f"/api/projects/{pid}/translation/paragraphs/{i}/translate", json={}).status_code == 429
+
+
+def test_paste_puts_the_marks_back(client, env, monkeypatch):
+    pid = _translated(client, env, monkeypatch)
+    syn = client.get(f"/api/projects/{pid}/translation/paragraphs").json()["paragraphs"]
+    i = next(k for k, x in enumerate(syn) if x["src"].startswith("The old temple"))
+    r = client.post(f"/api/projects/{pid}/translation/paragraphs/{i}/paste",
+                    json={"text": "Der alte Tempel stand am Hafen. Seine Erbauer kamen von weit her."}).json()
+    assert r["text"] == "Der alte Tempel stand am Hafen.[^1] Seine Erbauer kamen von weit her."
+    assert r["placed"] == 1 and r["issues"] == []
+    d = next(k for k, x in enumerate(syn) if x["src"].startswith("[^1]:"))
+    r = client.post(f"/api/projects/{pid}/translation/paragraphs/{d}/paste", json={"text": "Zum Hafen siehe Smith."}).json()
+    assert r["text"] == "[^1]: Zum Hafen siehe Smith." and r["issues"] == []
+
+
+def test_a_changed_template_translates_only_what_changed(client, env, monkeypatch):
+    from translatio import models, translate
+    pid = _translated(client, env, monkeypatch)
+    # an edit by hand in the translation survives
+    tr = client.get(f"/api/projects/{pid}/text/translation").json()
+    edited = tr["text"].replace("DE The aqueduct crossed the river.", "Der Aquädukt überquerte den Fluss.")
+    client.put(f"/api/projects/{pid}/text/translation", json={"text": edited, "sha": tr["sha"]})
+    # the template changes in one paragraph
+    client.post(f"/api/projects/{pid}/stages/template/open")
+    t = client.get(f"/api/projects/{pid}/text/template").json()
+    client.put(f"/api/projects/{pid}/text/template",
+               json={"text": t["text"].replace("The senate met in the basilica.", "The senate met in the curia."), "sha": t["sha"]})
+    client.post(f"/api/projects/{pid}/stages/template/close", json={"next": "translation"})
+    st = client.get(f"/api/projects/{pid}/translation/status").json()["run"]
+    assert st["outdated"] and st["changed"] == 1
+    assert client.post(f"/api/projects/{pid}/translation/estimate").json()["paragraphs"] == 1
+    sent = []
+
+    def fake(provider, conf, model, system, parts, **kw):
+        sent.append(parts[-1]["text"])
+        return models.Reply("Der Senat tagte in der Kurie.[^2]", 1, 1)
+
+    monkeypatch.setattr(models, "complete", fake)
+    done = wait(client, client.post(f"/api/projects/{pid}/translation/run").json()["id"])
+    assert done["result"]["left"] == 0 and sent == ["The senate met in the curia.[^2]"]
+    text = client.get(f"/api/projects/{pid}/text/translation").json()["text"]
+    assert "Der Senat tagte in der Kurie.[^2]" in text and "Der Aquädukt überquerte den Fluss." in text
+    assert "basilica.[^2]" not in text.split("[^1]:")[0]
+    assert not client.get(f"/api/projects/{pid}/translation/paragraphs").json()["outdated"]
