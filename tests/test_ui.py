@@ -143,6 +143,17 @@ def test_typing_zoom_divider_and_hiding(server, client, env, engine):
         assert doc_of().count("[p. ") == marks + 1
         assert "builders [p. " in doc_of()
 
+        # a note on the selection by keyboard, saved by keyboard
+        page.evaluate("""() => { const v = document.querySelector('.editor-wrap').cmEditorView;
+            const i = v.state.doc.toString().indexOf('aqueduct');
+            v.dispatch({selection: {anchor: i, head: i + 8}}); v.focus(); }""")
+        page.keyboard.press("ControlOrMeta+Alt+m")
+        page.wait_for_selector(".modal textarea")
+        page.keyboard.type("Spelling?")
+        page.keyboard.press("ControlOrMeta+Enter")
+        page.wait_for_selector(".item.note")
+        assert "Spelling?" in page.locator(".side-body").inner_text()
+
         # zoom: typed, in steps of 5 %, and independent of the divider
         fig = page.locator(".pages figure").first
         w0 = fig.bounding_box()["width"]

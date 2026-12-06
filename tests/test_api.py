@@ -125,3 +125,8 @@ def test_a_new_scriptor_run_holds_unsaved_edits_first(client, env):
     vs = client.get(f"/api/projects/{pid}/text/master").json()["versions"]
     assert [v["author"] for v in vs] == ["scriptor", "human", "scriptor"]
     assert "sanctuary" in client.get(f"/api/projects/{pid}/text/master/versions/2").json()["text"]
+
+
+def test_the_interface_is_revalidated_on_every_load(client):
+    for path in ("/", "/static/app.js", "/static/editor.js"):
+        assert client.get(path).headers["cache-control"] == "no-cache"

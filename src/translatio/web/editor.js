@@ -204,14 +204,17 @@ const markupKeys = [
 
 // ----- the editor ------------------------------------------------------------
 
-export function createEditor(parent, { doc = "", onChange, onBubble, onScroll } = {}) {
+export function createEditor(parent, { doc = "", onChange, onBubble, onScroll, onNote } = {}) {
   const view = new EditorView({
     parent,
     state: EditorState.create({
       doc,
       extensions: [
         history(), drawSelection(), search({ top: true }), highlightSelectionMatches(),
-        keymap.of([...markupKeys, ...defaultKeymap, ...historyKeymap, ...searchKeymap]),
+        keymap.of([...markupKeys,
+          // a note on the selection, as in Word and Google Docs
+          { key: "Mod-Alt-m", run: () => { if (onNote) onNote(); return !!onNote; }, preventDefault: true },
+          ...defaultKeymap, ...historyKeymap, ...searchKeymap]),
         EditorView.lineWrapping, EditorView.perLineTextDirection.of(true),
         syntaxPlugin, itemsField, flashField, tips,
         EditorView.updateListener.of((u) => { if (u.docChanged && onChange) onChange(u); }),

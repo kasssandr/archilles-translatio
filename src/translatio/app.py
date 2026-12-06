@@ -34,7 +34,13 @@ async def _local_only(request: Request, call_next):
         return JSONResponse({"detail": "forbidden host"}, status_code=403)
     if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("x-translatio") != "1":
         return JSONResponse({"detail": "missing X-Translatio header"}, status_code=403)
-    return await call_next(request)
+    response = await call_next(request)
+    # The interface asks every time whether it changed (a cheap 304 on this
+    # machine). Without it the browser guesses a lifetime of its own and keeps
+    # running the old scripts after an update.
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
 
 
 @app.exception_handler(ProjectError)

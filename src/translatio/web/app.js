@@ -279,6 +279,7 @@ async function masterView(p) {
     onChange: () => { dirty = true; status.textContent = t("unsaved"); clearTimeout(saveTimer); saveTimer = setTimeout(save, 1200); },
     onBubble: (id) => { const n = notes.find((x) => x.id === id); showTab(n ? "notes" : "findings", id); },
     onScroll: () => syncFrom("editor"),
+    onNote: () => addNote(),
   });
   status.textContent = t("edit_hint_short");
 
@@ -366,7 +367,7 @@ async function masterView(p) {
 
   // buttons
   headBtns.append(
-    h("button", { onclick: addNote }, t("note_add")),
+    h("button", { onclick: addNote, title: keysFor(t("note_key")) }, t("note_add")),
     h("button", { onclick: correctionDialog }, t("correction")),
     h("button", { onclick: holdVersion, title: t("hold_version") }, t("hold_version")),
     h("span", { class: "spacer" }), status,
@@ -388,9 +389,11 @@ async function masterView(p) {
     if (to <= from) { const m = /\S+$/.exec(text.slice(Math.max(0, from - 40), from)); const n = /^\S+/.exec(text.slice(from)); from -= m ? m[0].length : 0; to += n ? n[0].length : 0; }
     const quote = text.slice(from, to);
     const ta = h("textarea", { placeholder: t("note_text") });
+    ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveBtn.click(); } });
+    let saveBtn;
     modal((close) => h("div", {}, h("h2", {}, t("note_title")),
       h("p", { class: "muted" }, t("note_on", { quote: quote.slice(0, 120) })), ta,
-      h("div", { class: "actions" }, h("button", { class: "primary", onclick: async () => {
+      h("div", { class: "actions" }, saveBtn = h("button", { class: "primary", title: keysFor("Ctrl+Enter"), onclick: async () => {
         if (!ta.value.trim()) return;
         try {
           await flush();
@@ -400,6 +403,7 @@ async function masterView(p) {
           close(); await reload(); showTab("notes");
         } catch (err) { fail(err); }
       } }, t("save")), h("button", { onclick: close }, t("cancel")))));
+    setTimeout(() => ta.focus(), 0);
   }
 
   async function correctionDialog() {
