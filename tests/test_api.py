@@ -111,3 +111,17 @@ def test_page_correction_with_guard(client, env, monkeypatch):
     t = client.get(f"/api/projects/{pid}/text/master").json()
     assert t["text"].count("Temple") == 1
     assert any(n["kind"] == "question" for n in t["notes"])
+
+
+def test_a_new_scriptor_run_holds_unsaved_edits_first(client, env):
+    pid = _new_project(client, env)
+    wait(client, client.post(f"/api/projects/{pid}/scriptor").json()["id"])
+    t = client.get(f"/api/projects/{pid}/text/master").json()
+    edited = t["text"].replace("temple", "sanctuary")
+    client.put(f"/api/projects/{pid}/text/master", json={"text": edited, "sha": t["sha"]})
+
+    done = wait(client, client.post(f"/api/projects/{pid}/scriptor").json()["id"])
+    assert done["result"]["held"] == 2 and done["result"]["version"] == 3
+    vs = client.get(f"/api/projects/{pid}/text/master").json()["versions"]
+    assert [v["author"] for v in vs] == ["scriptor", "human", "scriptor"]
+    assert "sanctuary" in client.get(f"/api/projects/{pid}/text/master/versions/2").json()["text"]

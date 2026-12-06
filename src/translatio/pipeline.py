@@ -40,12 +40,15 @@ def scriptor_run(project: Project, job: Job) -> dict:
     for pages_dir in run.glob("*_pages"):           # Scriptor's intermediate page texts
         shutil.rmtree(pages_dir, ignore_errors=True)
     text = out.read_text(encoding="utf-8").replace("\r\n", "\n")
+    # A new run replaces the working copy: what the person changed since the
+    # last version is held first, so going back to it is one restore away.
+    held = project.commit_working("master", label="before Scriptor run") if project.versions("master") else None
     v = project.add_version("master", text, author="scriptor", label="Scriptor run", run=run.name)
     with project.lock:
         if project.stage("master")["status"] == "todo":
             project.data["stages"]["master"]["status"] = "open"
             project.save()
-    return {"version": v}
+    return {"version": v, "held": held}
 
 
 def sidecar(project: Project) -> Path | None:

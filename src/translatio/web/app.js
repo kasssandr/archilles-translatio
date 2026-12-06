@@ -506,11 +506,23 @@ async function masterView(p) {
   }
 
   async function runScriptor() {
-    try {
-      const job = await api.post(`/api/projects/${pid}/scriptor`);
-      const end = await follow(job, t("job_scriptor"));
-      if (end.status === "done") route();
-    } catch (e) { fail(e); }
+    const go = async () => {
+      try {
+        await flush();
+        const job = await api.post(`/api/projects/${pid}/scriptor`);
+        const end = await follow(job, t("job_scriptor"));
+        if (end.status === "done") {
+          await route();
+          if (end.result && end.result.held) toast(t("rerun_held", { n: end.result.held }));
+        }
+      } catch (e) { fail(e); }
+    };
+    if (!data.versions.length) return go();
+    modal((close) => h("div", {}, h("h2", {}, t("run_scriptor_again")),
+      h("p", {}, t("rerun_body")),
+      h("div", { class: "actions" },
+        h("button", { class: "primary", onclick: () => { close(); go(); } }, t("start")),
+        h("button", { onclick: close }, t("cancel")))));
   }
 
   // side panel
