@@ -54,7 +54,8 @@ export function follow(job, title) {
     const es = new EventSource(`/api/jobs/${job.id}/events`);
     es.onmessage = (m) => {
       const ev = JSON.parse(m.data);
-      const line = ev.line ?? (ev.page ? `${ev.message} ${ev.page}${ev.of ? ` (${ev.n}/${ev.of})` : ""}${ev.reason ? ": " + ev.reason : ""}` : ev.message);
+      const line = ev.line ?? ([ev.message, ev.page, ev.of ? `(${ev.n}/${ev.of})` : ev.n, ev.first ? `¶ ${ev.first}–${ev.last}` : null]
+        .filter((x) => x != null).join(" ") + (ev.reason ? ": " + ev.reason : ""));
       log.textContent += line + "\n";
       log.scrollTop = log.scrollHeight;
     };

@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from translatio import __version__, anchors, checks, correction, diffing, jobs, pages, pipeline, settings, template
+from translatio import __version__, anchors, checks, correction, diffing, jobs, pages, pipeline, settings, template, translate
 from translatio.project import STAGES, VERSIONED, Project, ProjectError
 
 WEB = Path(__file__).parent / "web"
@@ -165,6 +165,15 @@ def open_stage(pid: str, stage: str):
 
 # ----- the text of a stage -------------------------------------------------
 
+def _findings(p: Project, stage: str, text: str, side) -> list[dict]:
+    if not text:
+        return []
+    out = checks.check(text, side)
+    if stage == translate.STAGE:
+        out = sorted(out + translate.findings(p, text), key=lambda f: (f["start"], f["level"] != "error"))
+    return out
+
+
 def _text_payload(p: Project, stage: str) -> dict:
     external = p.check_external(stage)
     text = p.working_text(stage)
@@ -174,7 +183,7 @@ def _text_payload(p: Project, stage: str) -> dict:
         "sha": p.data["working"].get(stage, {}).get("sha"),
         "versions": p.versions(stage),
         "external": external,
-        "findings": checks.check(text, side) if text else [],
+        "findings": _findings(p, stage, text, side),
         "counts": checks.counts(text) if text else {},
         "notes": p.placed_notes(stage, text),
     }
@@ -195,7 +204,7 @@ def put_text(pid: str, stage: str, body: Save):
     p = _project(pid)
     new_sha = p.save_working(_versioned(stage), body.text.replace("\r\n", "\n"), body.sha)
     side = pipeline.sidecar(p) if stage == "master" else None
-    return {"sha": new_sha, "findings": checks.check(body.text, side),
+    return {"sha": new_sha, "findings": _findings(p, stage, body.text, side),
             "counts": checks.counts(body.text), "notes": p.placed_notes(stage, body.text)}
 
 
@@ -406,6 +415,46 @@ def template_apply(pid: str):
 @app.get("/api/projects/{pid}/template/briefing")
 def template_briefing(pid: str):
     return {"text": template.briefing(_project(pid))}
+
+
+# ----- stage 4: the translation ---------------------------------------------
+
+@app.get("/api/projects/{pid}/translation/status")
+def translation_status(pid: str):
+    return translate.status(_project(pid))
+
+
+@app.post("/api/projects/{pid}/translation/estimate")
+def translation_estimate(pid: str):
+    try:
+        return translate.estimate(_project(pid))
+    except ProjectError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/projects/{pid}/translation/run")
+def translation_run(pid: str):
+    p = _project(pid)
+    try:
+        translate._source(p)
+        job = jobs.start("translation", pid, lambda j: translate.run(p, j))
+    except ProjectError as e:
+        raise HTTPException(400, str(e))
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+    return job.public()
+
+
+class Assemble(BaseModel):
+    fill_with_source: bool = False
+
+
+@app.post("/api/projects/{pid}/translation/assemble")
+def translation_assemble(pid: str, body: Assemble):
+    try:
+        return {"version": translate.assemble(_project(pid), body.fill_with_source)}
+    except ProjectError as e:
+        raise HTTPException(400, str(e))
 
 
 # ----- jobs ---------------------------------------------------------------

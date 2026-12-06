@@ -63,7 +63,7 @@ def test_a_daily_quota_is_not_waited_for(monkeypatch):
     import httpx
     from translatio import models
     calls = []
-    body = {"error": {"code": 429, "message": "You exceeded your current quota",
+    body = {"error": {"code": 429, "message": "You exceeded your current quota. * Quota exceeded for metric: x, limit: 20, model: m, description: Generate content requests per day limit exceeded on Free Tier. See there.Please retry in 5h11m17.28s.",
                       "details": [{"@type": "type.googleapis.com/google.rpc.QuotaFailure",
                                    "violations": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]},
                                   {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "20s"}]}}
@@ -74,9 +74,10 @@ def test_a_daily_quota_is_not_waited_for(monkeypatch):
 
     monkeypatch.setattr(models.httpx, "post", post)
     monkeypatch.setattr(models.time, "sleep", lambda s: (_ for _ in ()).throw(AssertionError("waited")))
-    with pytest.raises(models.QuotaError):
+    with pytest.raises(models.QuotaError) as e:
         models._post("https://x", headers={}, payload={})
     assert len(calls) == 1
+    assert "per day" in str(e.value) and "limit 20" in str(e.value) and "retry in 5h11m" in str(e.value)
 
 
 def test_spellings_with_and_without_a_title_become_one_name():

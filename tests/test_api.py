@@ -207,3 +207,90 @@ def test_info_tells_whether_the_server_runs_old_code(client, monkeypatch):
     assert client.get("/api/info").json()["stale"] is False
     monkeypatch.setattr(appmod, "_STARTED_WITH", appmod._STARTED_WITH - 10)
     assert client.get("/api/info").json()["stale"] is True
+
+
+def _to_template(client, env):
+    pid = _new_project(client, env)
+    wait(client, client.post(f"/api/projects/{pid}/scriptor").json()["id"])
+    client.post(f"/api/projects/{pid}/stages/master/close", json={"next": "template"})
+    client.post(f"/api/projects/{pid}/template/prepare")
+    t = client.get(f"/api/projects/{pid}/text/template").json()
+    front = t["text"][:t["text"].index("---\n", 4) + 4]
+    body = ("\n[p. 11]\n\n# The temple\n\nThe old temple stood by the harbour.[^1] Its builders came from afar.\n\n"
+            "The market lay beside the theatre, as <dnt>Strabo, Geography</dnt> tells.\n\n"
+            "The senate met in the basilica.[^2]\n\n[p. 12]\n\nThe aqueduct crossed the river.\n\n"
+            "The garden lay beside the aqueduct, see p. 30.\n\n[^1]: On the harbour see Smith.\n\n"
+            "[^2]: The basilica was new.\n")
+    client.put(f"/api/projects/{pid}/text/template", json={"text": front + body, "sha": t["sha"]})
+    client.post(f"/api/projects/{pid}/stages/template/close", json={"next": "translation"})
+    return pid
+
+
+def test_translation_run_guards_resume_and_findings(client, env, monkeypatch):
+    from translatio import models, translate
+    pid = _to_template(client, env)
+    src = client.get(f"/api/projects/{pid}/text/template").json()["text"]
+    _, pars = translate.split(src)
+    assert client.get(f"/api/projects/{pid}/translation/status").json()["run"] is None
+    est = client.post(f"/api/projects/{pid}/translation/estimate").json()
+    assert est["paragraphs"] > 0 and est["batches"] >= 1
+
+    calls = {"n": 0}
+
+    def fake(provider, conf, model, system, parts, **kw):
+        assert "===PARAGRAPH_BREAK===" in system and "German" in system
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise models.QuotaError("HTTP 429, quota used up")
+        batch = translate.SPLIT.split(parts[-1]["text"])
+        out = []
+        for p in batch:
+            t = p.replace(": ", ": DE ", 1) if p.startswith("[^") else "DE " + p
+            if "[^1]" in p and not p.startswith("[^1]:"):
+                t += "\n[^1]: an invented note"            # must be dropped
+            out.append(t + " (see [p. 999])")               # an invented page mark
+        return models.Reply("\n\n===PARAGRAPH_BREAK===\n\n".join(out), 10, 10)
+
+    monkeypatch.setattr(models, "complete", fake)
+    monkeypatch.setattr(translate, "BATCH", 3)
+    done = wait(client, client.post(f"/api/projects/{pid}/translation/run").json()["id"])
+    assert done["status"] == "done" and done["result"]["stopped"] == "quota" and done["result"]["left"] > 0
+    st = client.get(f"/api/projects/{pid}/translation/status").json()["run"]
+    assert 0 < st["done"] < st["total"]
+    # an incomplete run is not taken without the person's word
+    assert client.post(f"/api/projects/{pid}/translation/assemble", json={}).status_code == 400
+
+    # continue: only what is open is sent
+    done = wait(client, client.post(f"/api/projects/{pid}/translation/run").json()["id"])
+    assert done["result"]["left"] == 0 and done["result"]["version"] == 1
+    tr = client.get(f"/api/projects/{pid}/text/translation").json()
+    text = tr["text"]
+    assert "<dnt>" not in text and "[p. 999]" not in text and "p. 999" in text
+    assert "an invented note" not in text
+    assert text.count("DE ") == sum(1 for p in pars if translate._todo(p))
+    assert not [f for f in tr["findings"] if f["code"].startswith("tr_")]
+    # a note reference lost by hand is found against the template
+    i = text.index("[^1]")
+    r = client.put(f"/api/projects/{pid}/text/translation", json={"text": text[:i] + text[i + 4:], "sha": tr["sha"]}).json()
+    assert any(f["code"] == "tr_notes" for f in r["findings"])
+
+
+def test_a_wrong_paragraph_count_halves_the_batch(client, env, monkeypatch):
+    from translatio import models, translate
+    pid = _to_template(client, env)
+    seen = []
+
+    def fake(provider, conf, model, system, parts, **kw):
+        batch = translate.SPLIT.split(parts[-1]["text"])
+        seen.append(len(batch))
+        if len(batch) > 1:
+            return models.Reply("DE everything at once", 1, 1)   # one paragraph for many
+        return models.Reply("DE " + batch[0], 1, 1)
+
+    monkeypatch.setattr(models, "complete", fake)
+    done = wait(client, client.post(f"/api/projects/{pid}/translation/run").json()["id"])
+    assert done["result"]["left"] == 0
+    # halved, not paragraph by paragraph: fewer requests than paragraphs
+    n = seen[0]
+    assert n > 1 and seen[1] == n // 2 and seen[-1] == 1 and len(seen) < 2 * n
+    assert "everything at once" not in client.get(f"/api/projects/{pid}/text/translation").json()["text"]

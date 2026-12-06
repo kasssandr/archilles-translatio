@@ -223,7 +223,7 @@ def scan(project: Project, job: Job) -> dict:
             out = _parse(reply.text)
         except models.QuotaError as e:
             # every further part would fail the same way
-            failures += [{"chunk": k, "reason": "quota"} for k in range(i, len(chunks) + 1)]
+            failures += [{"chunk": k, "reason": "quota", "detail": str(e)[:300]} for k in range(i, len(chunks) + 1)]
             job.emit("quota", reason=str(e)[:200])
             break
         except (models.ModelError, json.JSONDecodeError, ValueError) as e:

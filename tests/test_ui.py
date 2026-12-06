@@ -242,3 +242,34 @@ def test_template_stage(server, client, env, engine, monkeypatch):
         page.wait_for_function("() => !document.querySelector('.cm-content').innerText.includes('Tempel des Herrn')")
         browser.close()
         assert errors == []
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_translation_stage(server, client, env, engine, monkeypatch):
+    from translatio import models, translate
+    from test_api import _to_template
+    pid = _to_template(client, env)
+
+    def fake(provider, conf, model, system, parts, **kw):
+        batch = translate.SPLIT.split(parts[-1]["text"])
+        out = [p.replace(": ", ": DE ", 1) if p.startswith("[^") else "DE " + p for p in batch]
+        return models.Reply("\n\n===PARAGRAPH_BREAK===\n\n".join(out), 10, 10)
+
+    monkeypatch.setattr(models, "complete", fake)
+    with pw_api.sync_playwright() as pw:
+        try:
+            browser = getattr(pw, engine).launch()
+        except Exception as e:
+            pytest.skip(f"{engine} not available: {e}")
+        page = browser.new_page(viewport={"width": 1400, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("localStorage.setItem('translatio.lang','en')")
+        page.goto(f"{server}/#/p/{pid}/translation")
+        page.get_by_role("button", name="Start the translation …").click()
+        page.get_by_role("button", name="Start", exact=True).click()
+        page.wait_for_selector(".cm-content")
+        page.wait_for_function("() => document.querySelector('.cm-content').innerText.includes('DE The old temple')")
+        assert "<dnt>" not in page.locator(".cm-content").inner_text()
+        browser.close()
+        assert errors == []

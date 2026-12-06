@@ -107,7 +107,7 @@ async function projectView(id, stage) {
   if (!stage) stage = STAGES.find((s) => p.stages[s].status === "open") || "intake";
   setTop(p, stage);
   if (stage === "intake") return intakeView(p);
-  if (stage === "master" || stage === "template") return reviewView(p, stage);
+  if (stage === "master" || stage === "template" || stage === "translation") return reviewView(p, stage);
   main.append(h("div", { class: "placeholder" }, h("h1", {}, t("stage_" + stage)),
     h("p", {}, t("not_built")), h("p", { class: "small" }, t("not_built_body"))));
 }
@@ -276,9 +276,11 @@ async function reviewView(p, stage) {
     edWrap.append(stage === "master"
       ? h("div", { class: "placeholder" }, h("p", {}, t("first_run")),
           h("button", { class: "primary", onclick: runScriptor }, t("run_scriptor")))
-      : h("div", { class: "placeholder" }, h("p", {}, t("first_template")),
+      : stage === "template"
+      ? h("div", { class: "placeholder" }, h("p", {}, t("first_template")),
           h("p", { class: "small" }, t("first_template_body")),
-          h("button", { class: "primary", onclick: makeTemplate }, t("make_template"))));
+          h("button", { class: "primary", onclick: makeTemplate }, t("make_template")))
+      : await translationStart());
     grid.classList.add("no-side");
     cleanup = () => { io.disconnect(); ro.disconnect(); };
     return;
@@ -523,6 +525,64 @@ async function reviewView(p, stage) {
     closeStageDialog(p, stage, open, flush);
   }
 
+  // stage 4: start, continue or finish a translation run
+  async function translationStart() {
+    const st = await api.get(`/api/projects/${pid}/translation/status`);
+    const box = h("div", { class: "placeholder" });
+    if (!st.ready) { box.append(h("p", {}, t("tr_no_template"))); return box; }
+    const r = st.run;
+    if (!r) box.append(h("p", {}, t("tr_first", { v: String(st.template).padStart(3, "0") })), h("p", { class: "small" }, t("tr_first_body")));
+    else {
+      box.append(h("p", {}, t("tr_progress", { done: r.done, total: r.total })));
+      if (r.failed) box.append(h("p", { class: "small" }, t("tr_failed", { n: r.failed })));
+      if (r.outdated) box.append(h("p", { class: "small" }, t("tr_outdated")));
+      if (r.stopped) box.append(h("p", { class: "small" }, t("tr_stopped", { at: r.stopped.at.slice(11, 16), reason: r.stopped.reason || "" })));
+    }
+    box.append(h("div", { class: "row" },
+      h("button", { class: "primary", onclick: translateDialog }, r && !r.outdated ? t("tr_continue") : t("tr_start")),
+      r && r.done < r.total && !r.outdated ? h("button", { onclick: () => assemble(true) }, t("tr_fill")) : null,
+      h("button", { class: "ghost", onclick: showBriefing }, t("briefing_show"))));
+    return box;
+  }
+
+  async function showBriefing() {
+    try {
+      const b = await api.get(`/api/projects/${pid}/template/briefing`);
+      modal((close) => h("div", {}, h("h2", {}, t("briefing")), h("pre", { class: "briefing" }, b.text),
+        h("div", { class: "actions" }, h("button", { onclick: close }, t("close")))));
+    } catch (e) { fail(e); }
+  }
+
+  async function assemble(fill) {
+    try { await api.post(`/api/projects/${pid}/translation/assemble`, { fill_with_source: fill }); await route(); } catch (e) { fail(e); }
+  }
+
+  async function translateDialog() {
+    let est;
+    try { est = await api.post(`/api/projects/${pid}/translation/estimate`); } catch (e) { return fail(e); }
+    modal((close) => h("div", {}, h("h2", {}, t("tr_title")),
+      h("p", {}, t("tr_body", { pars: est.paragraphs, batches: est.batches, model: est.model, provider: est.provider,
+        tin: fmt(est.tokens_in), tout: fmt(est.tokens_out) })),
+      h("p", { class: "muted" }, est.cost_usd != null ? t("estimate_cost", { cost: est.cost_usd }) : t("estimate_nocost")),
+      h("p", { class: "small muted" }, t("tr_keeps")),
+      h("div", { class: "actions" },
+        h("button", { class: "primary", onclick: async () => {
+          close();
+          try {
+            if (data.versions.length) await flush();
+            const job = await api.post(`/api/projects/${pid}/translation/run`);
+            const end = await follow(job, t("job_translation"));
+            if (end.status === "done") {
+              if (end.result.stopped === "quota") toast(t("tr_quota", { reason: end.result.reason || "" }), true);
+              else if (end.result.left) toast(t("tr_left", { n: end.result.left }), true);
+              else toast(t("tr_done", { v: end.result.version }));
+            }
+            await route();
+          } catch (e) { fail(e); }
+        } }, t("start")),
+        h("button", { onclick: close }, t("cancel")))));
+  }
+
   async function makeTemplate() {
     try { await api.post(`/api/projects/${pid}/template/prepare`); await route(); } catch (e) { fail(e); }
   }
@@ -576,7 +636,8 @@ async function reviewView(p, stage) {
             plan = await api.get(`/api/projects/${pid}/template/plan`);
             if (end.status === "done") {
               const fails = end.result.failures || [];
-              if (fails.some((f) => f.reason === "quota")) toast(t("scan_quota"), true);
+              const q = fails.find((f) => f.reason === "quota");
+              if (q) toast(`${t("scan_quota")} (${q.detail || ""})`, true);
               else if (fails.length) toast(t("scan_failed", { n: fails.length }), true);
               else toast(t("scan_done", end.result));
             }
@@ -718,7 +779,8 @@ async function reviewView(p, stage) {
         h("div", { class: "row" }, h("button", { onclick: () => compareView(v.n) }, t("compare")))));
       sideBody.append(h("div", { class: "row", style: "margin-top:12px" }, stage === "master"
         ? h("button", { onclick: runScriptor }, t("run_scriptor_again"))
-        : h("button", { onclick: remakeTemplate }, t("remake_template"))));
+        : stage === "template" ? h("button", { onclick: remakeTemplate }, t("remake_template"))
+        : h("button", { onclick: translateDialog }, t("tr_again"))));
     }
     if (focusId) { const el = document.getElementById(`i-${focusId}`); if (el) { el.scrollIntoView({ block: "center" }); el.classList.add("n-flash"); } }
   }

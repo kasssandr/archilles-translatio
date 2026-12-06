@@ -8,6 +8,7 @@ and token usage. Overload and rate limits are waited out with backoff.
 from __future__ import annotations
 
 import base64
+import re
 import time
 from dataclasses import dataclass, field
 
@@ -31,6 +32,23 @@ class Reply:
 class QuotaError(ModelError):
     """The provider's quota is used up for longer than is worth waiting:
     every further call fails the same way."""
+
+
+def _quota_words(r: httpx.Response) -> str:
+    """The provider's own words, short: which limit, and when it lifts."""
+    try:
+        msg = str(r.json().get("error", {}).get("message", ""))
+    except ValueError:
+        msg = r.text
+    what = re.search(r"description: ([^.\n]+)", msg) or re.search(r"Quota exceeded for metric: ([^\n]+)", msg)
+    limit = re.search(r"limit: (\d+)", msg)
+    when = re.search(r"retry in ((?:\d+h)?(?:\d+m)?)", msg)
+    parts = [what.group(1).strip() if what else "quota used up"]
+    if limit:
+        parts.append(f"limit {limit.group(1)}")
+    if when and when.group(1):
+        parts.append(f"retry in {when.group(1)}")
+    return "HTTP 429: " + "; ".join(parts)
 
 
 def _retry_after(r: httpx.Response) -> float | None:
@@ -69,7 +87,7 @@ def _post(url: str, *, headers: dict, payload: dict, retries: int = 5, timeout: 
             if r.status_code == 429:
                 wait = _retry_after(r)
                 if wait is not None and wait > 120:
-                    raise QuotaError(f"HTTP 429, quota used up: {r.text[:500]}")
+                    raise QuotaError(_quota_words(r))
                 if wait is not None:
                     delay = max(delay, wait + 1)
             if r.status_code not in (408, 429, 500, 502, 503, 504, 529) or attempt == retries:
