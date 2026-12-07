@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 
 from translatio import models, preparation, settings
 from translatio.jobs import Job
@@ -40,6 +41,7 @@ NOTE_REF = re.compile(r"\[\^\d+\](?!:)")
 NOTE_DEF = re.compile(r"^\s*(\[\^\d+\]:)", re.M)
 PAGE = re.compile(r"\[p\. ([^\]\n]+)\]")
 DNT_TAG = re.compile(r"</?dnt>")
+DNT_SPAN = re.compile(r"<dnt>(.*?)</dnt>", re.S)
 # Nothing to translate: page marks, note references, a region marker.
 MARKER_ONLY = re.compile(r"^\s*(?:(?:\[\^\d+\]|\[p\. [^\]\n]+\](?:\{#[^}\n]*\})?|\[region: [^\]\n]+\])\s*)+$")
 FRONT = re.compile(r"^---\n.*?\n---\n", re.S)
@@ -56,6 +58,8 @@ Keep # and ## at the start of a heading; translate the heading.
 Keep *…* and **…** around the same words.
 A plain page reference in the running text ("see p. 30") is no marker: translate it,
 never put it in square brackets.
+Keep <dnt> and </dnt> around the same words, whatever the briefing says: they are taken
+out afterwards, once the protected passages have been checked.
 """
 
 
@@ -120,7 +124,7 @@ def _new_run(project: Project, prev: dict | None = None) -> dict:
             segs.append({"src": p, "out": p, "status": "kept", "issues": []})
         elif carry.get(p):
             out = carry[p].pop(0)
-            segs.append({"src": p, "out": out, "status": "done", "issues": issues(DNT_TAG.sub("", p), out),
+            segs.append({"src": p, "out": out, "status": "done", "issues": issues(p, out),
                          "carried": True})
         else:
             segs.append({"src": p, "out": None, "status": "todo", "issues": []})
@@ -215,8 +219,32 @@ def clean(source: str, out: str) -> tuple[str, list[str]]:
     return PAGE.sub(keep, out), notes
 
 
+def _spaced(s: str) -> str:
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _occurrences(hay: str, t: str) -> int:
+    """How often ``t`` stands in ``hay`` as a whole: not as part of a longer word."""
+    pattern = (r"(?<!\w)" if t[0].isalnum() else "") + re.escape(t) + (r"(?!\w)" if t[-1].isalnum() else "")
+    return len(re.findall(pattern, hay))
+
+
+def changed_protected(source: str, out: str) -> list[str]:
+    """The passages the source protects with <dnt> that the translation does
+    not carry word for word, with its tags or without them."""
+    bare = _spaced(DNT_TAG.sub("", out))
+    need = Counter(_spaced(m) for m in DNT_SPAN.findall(source) if m.strip())
+    return [t for t, n in need.items() if _occurrences(bare, t) < n]
+
+
+def _short(s: str, limit: int = 40) -> str:
+    return s if len(s) <= limit else s[:limit - 1].rstrip() + "…"
+
+
 def issues(source: str, out: str) -> list[dict]:
-    """Where the translation does not carry what the source carries."""
+    """Where the translation does not carry what the source carries. The
+    source is the paragraph of the source text, with its <dnt> tags; the
+    translation may have them or not."""
     found = []
     a, b = sorted(NOTE_REF.findall(source)), sorted(NOTE_REF.findall(out))
     if a != b:
@@ -226,8 +254,8 @@ def issues(source: str, out: str) -> list[dict]:
         found.append({"code": "tr_pages", "params": {"source": " ".join(PAGE.findall(source))}})
     if NOTE_DEF.findall(source) != NOTE_DEF.findall(out):
         found.append({"code": "tr_note_def", "params": {}})
-    if len(re.findall(r"<dnt>", source)) != len(re.findall(r"<dnt>", out)):
-        found.append({"code": "tr_dnt", "params": {}})
+    if gone := changed_protected(source, out):
+        found.append({"code": "tr_dnt", "params": {"passages": " · ".join(_short(x) for x in gone)}})
     return found
 
 
@@ -250,10 +278,14 @@ def run(project: Project, job: Job) -> dict:
     task = s["tasks"]["translation"]
     conf = s["providers"][task["provider"]]
     run_ = current_run(project)
-    run_["model"] = task["model"]
     system = run_["briefing"] + RULES
     segs = run_["segments"]
     todo = [i for i, x in enumerate(segs) if x["status"] in ("todo", "failed")]
+    if not run_.get("tool"):
+        run_["model"] = task["model"]
+    elif todo and task["model"] not in (run_.get("model") or ""):
+        # A translation from the Archillator, completed here: both models wrote it.
+        run_["model"] = ", ".join(x for x in (run_.get("model"), task["model"]) if x)
     batches = _batches(todo, [segs[i]["src"] for i in todo])
     tin = tout = 0
     stopped = reason = None
@@ -307,7 +339,7 @@ def run(project: Project, job: Job) -> dict:
             "tokens_in": tin, "tokens_out": tout}
 
 
-def assemble(project: Project, fill_with_source: bool = False) -> int:
+def assemble(project: Project, fill_with_source: bool = False, label: str = "", author: str = "model") -> int:
     """The translation as a version of the stage. With ``fill_with_source``
     a paragraph still open keeps the source text and is reported."""
     run_ = load_run(project)
@@ -325,8 +357,9 @@ def assemble(project: Project, fill_with_source: bool = False) -> int:
     text = run_["front"] + ("\n" if run_["front"] else "") + "\n\n".join(DNT_TAG.sub("", p) for p in pars) + "\n"
     if project.latest(STAGE):
         project.commit_working(STAGE, label="before a new translation")
-    label = f"translation of source text v{run_['preparation']:03d}" + (f", {kept} paragraphs in the source language" if kept else "")
-    v = project.add_version(STAGE, text, author="model", label=label, model=run_.get("model"),
+    label = (label or f"translation of source text v{run_['preparation']:03d}") + (
+        f", {kept} paragraphs in the source language" if kept else "")
+    v = project.add_version(STAGE, text, author=author, label=label, model=run_.get("model"),
                             preparation=run_["preparation"])
     if project.stage(STAGE)["status"] == "todo":
         project.open_stage(STAGE)
@@ -339,7 +372,7 @@ def findings(project: Project, text: str) -> list[dict]:
     run_ = load_run(project)
     if not run_:
         return []
-    srcs = [DNT_TAG.sub("", x["src"]) for x in run_["segments"]]
+    srcs = [x["src"] for x in run_["segments"]]
     _, pars = split(text)
     if len(pars) != len(srcs):
         return [{"id": "tr-count", "level": "hint", "code": "tr_count", "start": 0, "end": 1,
@@ -424,7 +457,7 @@ def restore_marks(src: str, text: str) -> tuple[str, int]:
     Returns the text and how many marks were set this way."""
     text = text.strip()
     bare_src = DNT_TAG.sub("", src)
-    if not issues(bare_src, text):
+    if not issues(src, text):
         return text, 0
     d = DEF_PREFIX.match(bare_src)
     body_src = bare_src[d.end():] if d else bare_src
@@ -477,7 +510,7 @@ def restore_marks(src: str, text: str) -> tuple[str, int]:
 def paste(project: Project, i: int, text: str) -> dict:
     _, seg = _segment(project, i)
     out, placed = restore_marks(seg["src"], text)
-    return {"text": out, "placed": placed, "issues": issues(DNT_TAG.sub("", seg["src"]), out)}
+    return {"text": out, "placed": placed, "issues": issues(seg["src"], out)}
 
 
 def _paragraph_call(project: Project, seg: dict, note: str, current: str, provider: str | None,
@@ -524,7 +557,7 @@ def retranslate(project: Project, i: int, note: str = "", current: str = "",
         raise ProjectError("the model gave back nothing")
     out, cleaned = clean(seg["src"], "\n\n".join(parts))
     out = DNT_TAG.sub("", out)
-    found = issues(DNT_TAG.sub("", seg["src"]), out)
+    found = issues(seg["src"], out)
     with project.lock:                       # a run may have saved meanwhile
         fresh = load_run(project)
         if fresh and fresh["preparation_sha"] == run_["preparation_sha"] and i < len(fresh["segments"]):

@@ -127,7 +127,7 @@ def prepared(p: Project, text: str, title: str) -> str:
             pass
     if d.get("source_lang") and d.get("target_lang") and d["source_lang"] != d["target_lang"]:
         # The colophon says it is a translation, and one made with the help of AI.
-        extra["translated_with"] = ", ".join(["Translatio", *models(p, body)])
+        extra["translated_with"] = ", ".join([tool(p), *models(p, body)])
     put.update({k: v for k, v in extra.items() if k not in have and v})
     out, done = [], set()
     for key, lines in fields:
@@ -153,6 +153,15 @@ def published_in(value: str) -> dict[str, str]:
     if m and len(m.group(1).split()) <= 3 and m.group(1).strip().lower() != "in":
         return {"place": m.group(1).strip(), "publisher": m.group(2).strip()}
     return {"journal": re.sub(r"^in:\s*", "", v, flags=re.I)}
+
+
+def tool(p: Project) -> str:
+    """The tool the translation was made with: Translatio, or the
+    Archillator for a translation read in from it."""
+    path = p.dir / "translation" / "run.json"
+    if path.is_file():
+        return json.loads(path.read_text(encoding="utf-8")).get("tool") or "Translatio"
+    return "Translatio"
 
 
 def models(p: Project, body: str) -> list[str]:

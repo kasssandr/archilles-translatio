@@ -229,6 +229,8 @@ h2 { font-size: 15px; font-weight: 600; margin: 24px 0 10px; }
 /* stage 3: preparation panel */
 .prep h3 { font-size: 13px; font-weight: 600; margin: 18px 0 6px; }
 .prep .row { display: flex; gap: 6px; margin: 4px 0; }
+.archillator .row { display: flex; gap: 18px; }
+.archillator { max-width: 560px; }
 .prep label.check { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
 .prep label.check.indent { padding-left: 18px; }
 .prep .passage .where { display: flex; align-items: center; gap: 4px; }

@@ -35,6 +35,13 @@ leaves a version; nothing is overwritten. The working copy is a plain Markdown f
 may also edit it in any other editor; Translatio takes such a change in as a version of
 its own.
 
+The translation may also be made in the
+[Archillator](https://github.com/kasssandr/archillator), which translates in the browser with
+nothing to install. Both read the same source text and the same briefing: **Translate in the
+Archillator…** in stage 4 gives you both files, and the translation made there comes back
+into stage 4, where it is checked paragraph by paragraph as if it had been made here (note
+references, page marks, note definitions, protected passages).
+
 In the output you order the translation on three axes: the reading or the study version,
 how a PDF is set (page for page with the original, running on, for a tablet, or beside the
 original as a synopsis), and the files. Scriptor sets each of them; the colophon on the back
