@@ -359,3 +359,34 @@ def test_an_epub_master_without_page_images(server, client, env, engine):
         assert page.get_by_role("button", name="Page correction").count() == 0
         browser.close()
         assert errors == []
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_output_stage(server, client, env, engine, monkeypatch):
+    from test_api import _translated
+    pid = _translated(client, env, monkeypatch)
+    with pw_api.sync_playwright() as pw:
+        try:
+            browser = getattr(pw, engine).launch()
+        except Exception as e:
+            pytest.skip(f"{engine} not available: {e}")
+        page = browser.new_page(viewport={"width": 1400, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("localStorage.setItem('translatio.lang','de')")
+        page.goto(f"{server}/#/p/{pid}/output")
+        title = page.locator(".output .form input:not([type=checkbox])").first
+        title.fill("Der Tempel")
+        title.press("Tab")
+        page.wait_for_selector("ul.files li:has-text('Der Tempel (Fließsatz).pdf')")
+        page.get_by_label("EPUB").check()
+        page.wait_for_selector("ul.files li:has-text('Der Tempel.epub')")
+        assert page.get_by_label("Synopse").is_enabled()
+        page.get_by_role("button", name="Dateien erzeugen").click()
+        page.wait_for_selector("a:has-text('Der Tempel.epub')", timeout=120000)
+        assert page.locator("a:has-text('Der Tempel (Fließsatz).pdf')").count() == 1
+        if shot := os.environ.get("TRANSLATIO_SHOT"):
+            page.screenshot(path=shot, full_page=True)
+        browser.close()
+        assert errors == []
+    assert (env / "projects" / "Output" / "Der Tempel.epub").is_file()

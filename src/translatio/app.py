@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from translatio import __version__, anchors, calibre, checks, correction, diffing, jobs, pages, pipeline, preparation, readers, settings, translate
+from translatio import __version__, anchors, calibre, checks, correction, diffing, jobs, output, pages, pipeline, preparation, readers, settings, translate
 from translatio.project import STAGES, VERSIONED, Project, ProjectError
 
 WEB = Path(__file__).parent / "web"
@@ -555,6 +555,72 @@ def translation_assemble(pid: str, body: Assemble):
         return {"version": translate.assemble(_project(pid), body.fill_with_source)}
     except ProjectError as e:
         raise HTTPException(400, str(e))
+
+
+# ----- stage 5: the output -------------------------------------------------
+
+def _output_state(p: Project, lang: str) -> dict:
+    """The order, what it makes, and what was made, each file with whether it
+    is still there and still the translation's present version."""
+    try:
+        version, text = output.translation(p)
+    except ProjectError as e:
+        return {"ready": False, "reason": str(e)}
+    o = output.order(p)
+    made = [{**m, "exists": Path(m["path"]).is_file(), "current": m["version"] == version}
+            for m in output.made(p)]
+    return {"ready": True, "version": version, "enrichments": output.enrichments(text),
+            "source_is_pdf": output.source_is_pdf(p), "order": o, "plan": output.plan(p, o, lang),
+            "made": made, "folder": str(settings.output_dir())}
+
+
+@app.get("/api/projects/{pid}/output")
+def output_get(pid: str, lang: str = "en"):
+    return _output_state(_project(pid), lang)
+
+
+@app.put("/api/projects/{pid}/output/order")
+def output_order(pid: str, body: dict, lang: str = "en"):
+    p = _project(pid)
+    output.save_order(p, body)
+    return _output_state(p, lang)
+
+
+class OutputRun(BaseModel):
+    lang: str = "en"
+
+
+@app.post("/api/projects/{pid}/output/run")
+def output_run(pid: str, body: OutputRun):
+    p = _project(pid)
+    try:
+        output.translation(p)
+        if not output.plan(p, output.order(p), body.lang):
+            raise ProjectError("the order makes no file")
+        job = jobs.start("output", pid, lambda j: output.run(p, j, body.lang))
+    except ProjectError as e:
+        raise HTTPException(400, str(e))
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+    return job.public()
+
+
+@app.get("/api/projects/{pid}/output/file")
+def output_file(pid: str, name: str):
+    """A file the output made, by its name: only those it recorded."""
+    from urllib.parse import quote
+    entry = next((m for m in output.made(_project(pid)) if m["name"] == name), None)
+    if not entry or not Path(entry["path"]).is_file():
+        raise HTTPException(404, "no such file")
+    return FileResponse(entry["path"], headers={
+        "Content-Disposition": f"inline; filename*=UTF-8''{quote(name)}"})
+
+
+@app.post("/api/projects/{pid}/output/reveal")
+def output_reveal(pid: str):
+    _project(pid)
+    output.reveal(settings.output_dir())
+    return {"folder": str(settings.output_dir())}
 
 
 # ----- jobs ---------------------------------------------------------------

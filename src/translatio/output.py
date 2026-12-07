@@ -1,0 +1,397 @@
+"""Stage 5, the output: the translation set as the person orders it, by Scriptor.
+
+An order is one choice or more on each of three axes (docs/GLOSSARY.md):
+which text (reading or study version), how a PDF is set (reference, reflow,
+tablet, synopsis) and which files (Markdown, PDF, EPUB, Word). Every file is
+made by Scriptor from the translation as it stands at its last version, and
+lands in the output folder of the settings under a name that says what it is.
+
+Before Scriptor sets it, the translation's header is completed: its own title
+and language, the original's title, year, publisher and DOI, so that the
+colophon can cite the original. The project's files are not changed by it.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+from translatio import calibre, settings
+from translatio.jobs import Cancelled, Job
+from translatio.project import Project, ProjectError, now
+
+STAGE = "output"
+TEXTS = ("reading", "study")
+SETTINGS = ("reference", "reflow", "tablet", "synopsis")
+FILES = ("md", "pdf", "epub", "docx")
+OVERRUNS = ("extended", "extra")
+MARKS = ("margin", "inline")
+# Settings that keep the original's pages, and so need its PDF.
+PAGED = ("reference", "tablet", "synopsis")
+
+# What a file's name says of it, in the language of the interface.
+LABELS = {
+    "en": {"reading": "reading version", "study": "study version", "reference": "reference",
+           "reflow": "reflow", "tablet": "tablet", "synopsis": "synopsis", "master": "master"},
+    "de": {"reading": "Lesefassung", "study": "Studienfassung", "reference": "Referenz",
+           "reflow": "Fließsatz", "tablet": "Tablet", "synopsis": "Synopse", "master": "Master"},
+}
+
+_BLOCK = re.compile(r"\A---\n(.*?)\n---\n", re.S)
+
+
+# ----- the text --------------------------------------------------------------
+
+def translation(p: Project) -> tuple[int, str]:
+    """The translation's version to set and its text: the one its stage was
+    closed with, else its latest."""
+    n = p.stage("translation").get("closed_version") or p.latest("translation")
+    if not n:
+        raise ProjectError("there is no translation yet")
+    return n, p.read_version("translation", n).replace("\r\n", "\n")
+
+
+def _fields(text: str) -> tuple[list[tuple[str, list[str]]], str]:
+    """The header as (key, lines) in order, and the body. A key's lines are
+    its own and the indented ones below it (a YAML list)."""
+    m = _BLOCK.match(text)
+    if not m:
+        return [], text
+    fields: list[tuple[str, list[str]]] = []
+    for line in m.group(1).split("\n"):
+        key = re.match(r"^([A-Za-z_][\w-]*):", line)
+        if key or not fields:
+            fields.append((key.group(1) if key else "", [line]))
+        else:
+            fields[-1][1].append(line)
+    return fields, text[m.end():]
+
+
+def _value(fields: list[tuple[str, list[str]]], key: str) -> str:
+    for k, lines in fields:
+        if k == key:
+            v = lines[0].split(":", 1)[1].strip()
+            return v[1:-1] if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'" else v
+    return ""
+
+
+def _quote(value: str) -> str:
+    return '"' + str(value).replace('"', "'") + '"'
+
+
+def _plain(s: str) -> str:
+    """A heading's text without its emphasis and note references."""
+    s = re.sub(r"\[\^[^\]]+\]", "", s)
+    return re.sub(r"[*_]+", "", s).strip()
+
+
+def guess_title(text: str) -> str:
+    """The translation's own title: its first heading of the first rank, if it
+    opens the text (among its first blocks), as Scriptor reads a translation's
+    title. '' where none does: a book opens with its front matter."""
+    _, body = _fields(text)
+    blocks = [b for b in body.split("\n\n") if b.strip() and not re.fullmatch(r"\[p\. [^\]]+\]", b.strip())]
+    for b in blocks[:6]:
+        if m := re.match(r"^# (.+)$", b.strip()):
+            return _plain(m.group(1))
+    return ""
+
+
+def prepared(p: Project, text: str, title: str) -> str:
+    """The translation with its header completed for the setting: its own
+    title and language, and what the colophon's citation needs of the
+    original (``original_title``, ``year``, and from Calibre publisher and
+    DOI). A field the header has keeps its value."""
+    fields, body = _fields(text)
+    d = p.data
+    original_title = _original_title(p, text)
+    have = {k for k, _ in fields}
+    put: dict[str, str] = {"title": title or original_title, "original_title": original_title,
+                           "language": d.get("target_lang") or "",
+                           "original_language": d.get("source_lang") or ""}
+    extra: dict[str, str] = {}
+    if d.get("author") and "author" not in have:
+        extra["author"] = d["author"]
+    if d.get("year"):
+        extra["year"] = d["year"]
+    extra.update(published_in(d.get("published_in") or ""))
+    library, book = settings.calibre_library(), d["source"].get("calibre_id")
+    if library and book:
+        try:
+            extra = {**calibre.details(library, book), **extra}
+        except Exception:                      # a citation without them is still one
+            pass
+    if d.get("source_lang") and d.get("target_lang") and d["source_lang"] != d["target_lang"]:
+        # The colophon says it is a translation, and one made with the help of AI.
+        extra["translated_with"] = ", ".join(["Translatio", *models(p, body)])
+    put.update({k: v for k, v in extra.items() if k not in have and v})
+    out, done = [], set()
+    for key, lines in fields:
+        if key in put and key not in done:
+            if put[key]:
+                out.append(f"{key}: {_quote(put[key])}")
+            done.add(key)
+        else:
+            out.extend(lines)
+    out += [f"{k}: {_quote(v)}" for k, v in put.items() if k not in done and v]
+    return "---\n" + "\n".join(out) + "\n---\n" + body.lstrip("\n")
+
+
+def published_in(value: str) -> dict[str, str]:
+    """The intake's "published in" as the header's fields: "Berlin: Weidmann
+    1915" is a place and a publisher, anything else ("Hermes 50 (1915),
+    395–415", "in: Festschrift für …") the journal or collection the text
+    appeared in."""
+    v = value.strip()
+    if not v:
+        return {}
+    m = re.match(r"^([^:\d]{2,40}):\s*(\S.*)$", v)
+    if m and len(m.group(1).split()) <= 3 and m.group(1).strip().lower() != "in":
+        return {"place": m.group(1).strip(), "publisher": m.group(2).strip()}
+    return {"journal": re.sub(r"^in:\s*", "", v, flags=re.I)}
+
+
+def models(p: Project, body: str) -> list[str]:
+    """The models whose words stand in the translation: the run's, and that
+    of a paragraph translated anew whose wording was kept."""
+    path = p.dir / "translation" / "run.json"
+    if not path.is_file():
+        return []
+    run_ = json.loads(path.read_text(encoding="utf-8"))
+    found = [run_["model"]] if run_.get("model") else []
+    for seg in run_.get("segments", []):
+        for alt in seg.get("alternatives", []):
+            if alt.get("model") and alt.get("out") and alt["out"].strip() in body:
+                found.append(alt["model"])
+    return list(dict.fromkeys(found))
+
+
+def _original_title(p: Project, text: str) -> str:
+    """The original's title: as the header names it (a master's header
+    carries the original's title, and so does a translation's until it is
+    set), else as the intake has it."""
+    fields, _ = _fields(text)
+    return _value(fields, "original_title") or _value(fields, "title") or p.data["title"]
+
+
+def enrichments(text: str) -> int:
+    """How many enrichments the text carries: translations of passages in
+    third languages, and the corrigenda and addenda its header declares."""
+    from scriptor.typeset.additions import LABELS as KNOWN
+    fields, body = _fields(text)
+    declared = [s.strip() for s in _value(fields, "enrichments").split(";") if s.strip()]
+    labels = "|".join(re.escape(lb.rstrip(":")) for lb in (*KNOWN, *declared))
+    return len(re.findall(r"\[(?:" + labels + r")[^\]\n:]*:", body))
+
+
+# ----- the order -------------------------------------------------------------
+
+def _dir(p: Project) -> Path:
+    d = p.dir / STAGE
+    d.mkdir(exist_ok=True)
+    return d
+
+
+def source_is_pdf(p: Project) -> bool:
+    return p.source_path.suffix.lower() == ".pdf" and p.source_path.is_file()
+
+
+def default_order(p: Project) -> dict:
+    try:
+        title = guess_title(translation(p)[1])
+    except ProjectError:
+        title = ""
+    return {"texts": ["reading"], "settings": ["reflow"], "files": ["pdf"],
+            "overrun": "extra", "marks": "margin", "title": title}
+
+
+def order(p: Project) -> dict:
+    path = p.dir / STAGE / "order.json"
+    saved = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    return {**default_order(p), **saved}
+
+
+def save_order(p: Project, new: dict) -> dict:
+    o = order(p)
+    o.update({k: v for k, v in new.items() if k in o})
+    o["texts"] = [x for x in TEXTS if x in o["texts"]]
+    o["settings"] = [x for x in SETTINGS if x in o["settings"]]
+    o["files"] = [x for x in FILES if x in o["files"]]
+    if o["overrun"] not in OVERRUNS:
+        o["overrun"] = "extra"
+    if o["marks"] not in MARKS:
+        o["marks"] = "margin"
+    o["title"] = str(o.get("title") or "").strip()
+    (_dir(p) / "order.json").write_text(json.dumps(o, indent=1, ensure_ascii=False), encoding="utf-8")
+    return o
+
+
+def _safe(s: str, limit: int = 60) -> str:
+    s = re.split(r":\s|\s[–—]\s", s, maxsplit=1)[0]
+    s = re.sub(r'[<>:"/\\|?*„“”«»‚‘’]', "", s)
+    s = re.sub(r"\s+", " ", s).strip(" .…")
+    if len(s) > limit:
+        s = s[:limit].rsplit(" ", 1)[0].rstrip(" ,;.")
+    return s or "untitled"
+
+
+def _surname(author: str) -> str:
+    first = re.split(r"\s*(?:&|;| and | und |/)\s*", author.strip())[0]
+    if "," in first:
+        return _safe(first.split(",")[0], 30)
+    return _safe(first.split()[-1], 30) if first.split() else ""
+
+
+def base_name(p: Project, o: dict, text: str) -> str:
+    """What every file of the order is called before what says which it is:
+    the author's surname and the translation's title, shortened."""
+    title = o.get("title") or guess_title(text) or p.data["title"]
+    surname = _surname(p.data.get("author") or "")
+    return f"{surname} - {_safe(title)}" if surname else _safe(title)
+
+
+def plan(p: Project, o: dict, lang: str = "en") -> list[dict]:
+    """The files an order makes, each with its name and how Scriptor makes it."""
+    lab = LABELS.get(lang, LABELS["en"])
+    _, text = translation(p)
+    surname = _surname(p.data.get("author") or "")
+    base = base_name(p, o, text)
+    # Where the text carries no enrichments, both versions are the same text:
+    # it is made once, and its name does not say which.
+    texts = o["texts"] if enrichments(text) else o["texts"][:1]
+    named = len(texts) > 1 or bool(enrichments(text))
+    out: list[dict] = []
+    if "md" in o["files"]:
+        out.append({"kind": "md", "name": f"{base}.md"})
+        orig = _safe(_original_title(p, text))
+        out.append({"kind": "master", "name": f"{surname} - {orig} ({lab['master']}).md" if surname
+                    else f"{orig} ({lab['master']}).md"})
+    for kind in ("pdf", "epub", "docx"):
+        if kind not in o["files"]:
+            continue
+        for tx in texts:
+            for st in (o["settings"] if kind == "pdf" else [None]):
+                if st in PAGED and not source_is_pdf(p):
+                    continue
+                parts = [lab[tx]] if named else []
+                if st:
+                    parts.append(lab[st])
+                suffix = f" ({', '.join(parts)})" if parts else ""
+                out.append({"kind": kind, "text": tx, "setting": st, "name": f"{base}{suffix}.{kind}"})
+    return out
+
+
+def _command(item: dict, src: Path, dest: Path, p: Project, o: dict) -> list[str]:
+    cmd = [sys.executable, "-m", "scriptor"]
+    mode = "none" if item["text"] == "reading" else "notes"
+    if item["kind"] == "pdf":
+        cmd += ["typeset", str(src), "--out", str(dest), "--enrichments", mode]
+        st = item["setting"]
+        if st == "reflow":
+            cmd += ["--flow", "--marks", o["marks"]]
+        elif st == "tablet":
+            cmd += ["--profile", "tablet"]
+        elif st == "synopsis":
+            cmd += ["--profile", "synopse", "--original", str(p.source_path), "--overrun", o["overrun"]]
+        return cmd
+    return cmd + [item["kind"], str(src), "--out", str(dest), "--enrichments", mode]
+
+
+def made(p: Project) -> list[dict]:
+    path = p.dir / STAGE / "made.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
+
+
+def _record(p: Project, entries: list[dict]) -> None:
+    names = {e["name"] for e in entries}
+    kept = [e for e in made(p) if e["name"] not in names]
+    (_dir(p) / "made.json").write_text(json.dumps(kept + entries, indent=1, ensure_ascii=False),
+                                       encoding="utf-8")
+
+
+def run(p: Project, job: Job, lang: str = "en") -> dict:
+    """Make every file of the saved order. One that fails does not stop the
+    others; the result names it."""
+    o = order(p)
+    items = plan(p, o, lang)
+    if not items:
+        raise ProjectError("the order makes no file")
+    version, text = translation(p)
+    folder = settings.output_dir()
+    work = _dir(p) / "work"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir()
+    # Named as the Markdown output is: the colophon names the file it was set from.
+    src = work / f"{base_name(p, o, text)}.md"
+    src.write_text(prepared(p, text, o.get("title") or ""), encoding="utf-8", newline="\n")
+    pagination = p.dir / "master" / "pagination.json"
+    if pagination.is_file():
+        shutil.copyfile(pagination, src.with_name(src.name + ".pagination.json"))
+    done, failed = [], []
+    for i, item in enumerate(items, 1):
+        job.check()
+        dest = folder / item["name"]
+        job.emit("output", line=f"[{i}/{len(items)}] {item['name']}")
+        try:
+            if item["kind"] in ("md", "master"):
+                _copy_md(p, item, src, dest)
+            else:
+                _scriptor(_command(item, src, dest, p, o), work, job)
+            if not dest.is_file():
+                raise RuntimeError("Scriptor made no file")
+        except Cancelled:
+            raise
+        except Exception as e:                  # the next file may still be made
+            failed.append({"name": item["name"], "error": str(e)[-600:]})
+            job.emit("output", line=f"  failed: {str(e).splitlines()[-1] if str(e) else e}")
+            continue
+        done.append({**item, "path": str(dest), "version": version, "made": now(),
+                     "bytes": dest.stat().st_size})
+    _record(p, done)
+    p.log("output", made=[d["name"] for d in done], failed=[f["name"] for f in failed],
+          version=version, folder=str(folder))
+    return {"made": [d["name"] for d in done], "failed": failed, "folder": str(folder)}
+
+
+def _copy_md(p: Project, item: dict, src: Path, dest: Path) -> None:
+    """The Markdown as Translatio keeps it: the translation with its header
+    completed, or the master in the original's language; each with the
+    pagination sidecar beside it, as a bundle has it."""
+    if item["kind"] == "md":
+        shutil.copyfile(src, dest)
+    else:
+        n = p.stage("master").get("closed_version") or p.latest("master")
+        if not n:
+            raise ProjectError("there is no master")
+        dest.write_text(p.read_version("master", n), encoding="utf-8", newline="\n")
+    pagination = p.dir / "master" / "pagination.json"
+    if pagination.is_file():
+        shutil.copyfile(pagination, dest.with_name(dest.name + ".pagination.json"))
+
+
+def _scriptor(cmd: list[str], cwd: Path, job: Job) -> None:
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            encoding="utf-8", errors="replace", cwd=cwd)
+    log = []
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        log.append(line.rstrip())
+        job.emit("scriptor", line="  " + line.rstrip())
+        if job.cancelled:
+            proc.kill()
+            raise Cancelled()
+    if proc.wait() != 0:
+        raise RuntimeError("\n".join(log[-8:]) or "Scriptor failed")
+
+
+def reveal(path: Path) -> None:
+    """Show a folder in the system's file manager."""
+    if sys.platform == "win32":
+        import os
+        os.startfile(path)                      # noqa: S606 -- a local folder of our own
+    else:
+        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(path)])

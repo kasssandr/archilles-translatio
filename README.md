@@ -22,7 +22,7 @@ only you close a stage, and you decide what comes next.
 | 2 Master | the transcription in the original language is faithful and ready to translate |
 | 3 Preparation | quotations in third languages and name forms are decided; the result is the source text the translation is made from |
 | 4 Translation | the translation is complete and checked |
-| 5 Output | the formats you ordered (Markdown, EPUB, PDF) are made and delivered |
+| 5 Output | the files you ordered (Markdown, PDF, EPUB, Word) are made and delivered |
 
 The names of the stages and of the outputs, in English and German, are in
 [docs/GLOSSARY.md](docs/GLOSSARY.md).
@@ -35,7 +35,14 @@ leaves a version; nothing is overwritten. The working copy is a plain Markdown f
 may also edit it in any other editor; Translatio takes such a change in as a version of
 its own.
 
-**Status:** under construction. This release holds stages 1 to 4; the output follows.
+In the output you order the translation on three axes: the reading or the study version,
+how a PDF is set (page for page with the original, running on, for a tablet, or beside the
+original as a synopsis), and the files. Scriptor sets each of them; the colophon on the back
+of the title page cites the original. The files go to `Documents/Translatio/Output`, or to
+the folder you choose in the settings, under names that say what each is.
+
+**Status:** under construction. This release holds all five stages; delivering the files to
+Calibre or Zotero follows.
 
 ## Install and start
 
