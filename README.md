@@ -24,6 +24,9 @@ only you close a stage, and you decide what comes next.
 | 4 Translation | the translation is complete and checked |
 | 5 Output | the formats you ordered (Markdown, EPUB, PDF) are made and delivered |
 
+The names of the stages and of the outputs, in English and German, are in
+[docs/GLOSSARY.md](docs/GLOSSARY.md).
+
 In the master stage you see the page image on the left and the master on the right; both
 scroll together. Findings of the checks (note numbering, page marks, open italics, stray
 stamps) and your own notes sit in the text as underlines with a small bubble. A model can
