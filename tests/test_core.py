@@ -124,3 +124,50 @@ def test_a_project_from_before_the_preparation_stage_is_moved_on(tmp_path):
     # opened again, nothing more happens
     assert Project(d).data["stages"] == p.data["stages"]
     assert json.loads((d / "project.json").read_text(encoding="utf-8"))["stages"] == p.data["stages"]
+
+
+def test_the_output_finds_the_translations_title_and_completes_its_header(env):
+    from translatio import output
+    from translatio.project import Project
+    text = ('---\ntitle: “If You Are Not the King”: Prophecies\nauthor:\n    - "[[Idan Breier]]"\n'
+            'year: 2019\n---\n\n[p. 1]\n\n## *religions*\n\n# „Wenn du nicht der *König* bist“: '
+            'Prophezeiungen[^1]\n\nText.\n')
+    assert output.guess_title(text) == "„Wenn du nicht der König bist“: Prophezeiungen"
+    assert output.guess_title("---\nx: 1\n---\n\n" + "Ein Absatz.\n\n" * 7 + "# Kapitel\n") == ""
+    p = Project.create(env, "Breier - 2019.pdf", b"%PDF", meta={"author": "Idan Breier", "year": "2020",
+                                                               "source_lang": "en", "target_lang": "de"})
+    out = output.prepared(p, text, output.guess_title(text))
+    head = out.split("\n---\n", 1)[0]
+    assert 'title: "„Wenn du nicht der König bist“: Prophezeiungen"' in head
+    assert 'original_title: "“If You Are Not the King”: Prophecies"' in head
+    assert '    - "[[Idan Breier]]"' in head and head.count("author") == 1
+    assert "year: 2019" in head and "2020" not in head         # the header's own value stays
+    assert 'language: "de"' in head and 'original_language: "en"' in head
+    assert out.endswith("[p. 1]\n\n## *religions*\n\n# „Wenn du nicht der *König* bist“: Prophezeiungen[^1]\n\nText.\n")
+    assert output._safe("„Wenn du nicht der König bist, wirst du es schließlich sein . . .“: Östliche") == \
+        "Wenn du nicht der König bist, wirst du es schließlich sein"
+    assert output._surname("Gelzer, Matthias & Seager, Robin") == "Gelzer"
+
+
+def test_the_output_says_where_the_original_appeared_and_that_it_is_translated(env):
+    import json
+    from translatio import output
+    from translatio.project import Project
+    assert output.published_in("Religions 10 (2019), 785") == {"journal": "Religions 10 (2019), 785"}
+    assert output.published_in("Berlin: Weidmann 1915") == {"place": "Berlin", "publisher": "Weidmann 1915"}
+    assert output.published_in("in: Festschrift für A. B., Bonn 1990, 1–20") == {
+        "journal": "Festschrift für A. B., Bonn 1990, 1–20"}
+    assert output.published_in("Zeitschrift für die Geschichte der Juden: 2") == {
+        "journal": "Zeitschrift für die Geschichte der Juden: 2"}
+    p = Project.create(env, "a.pdf", b"%PDF", meta={"source_lang": "en", "target_lang": "de"})
+    p.update_meta({"published_in": "Religions 10 (2019), 785"})
+    assert p.summary()["published_in"] == "Religions 10 (2019), 785"
+    (p.dir / "translation").mkdir()
+    (p.dir / "translation" / "run.json").write_text(json.dumps({"model": "m-1", "segments": [
+        {"alternatives": [{"model": "m-2", "out": "Der zweite Absatz."}, {"model": "m-3", "out": "Verworfen."}]}]}),
+        encoding="utf-8")
+    head = output.prepared(p, "---\ntitle: T\n---\n\nDer zweite Absatz.\n", "T").split("\n---\n")[0]
+    assert 'journal: "Religions 10 (2019), 785"' in head
+    assert 'translated_with: "Translatio, m-1, m-2"' in head
+    p.update_meta({"target_lang": "en"})
+    assert "translated_with" not in output.prepared(p, "---\ntitle: T\n---\n\nX\n", "T")

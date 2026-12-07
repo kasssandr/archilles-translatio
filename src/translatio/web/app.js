@@ -108,8 +108,7 @@ async function projectView(id, stage) {
   setTop(p, stage);
   if (stage === "intake") return intakeView(p);
   if (stage === "master" || stage === "preparation" || stage === "translation") return reviewView(p, stage);
-  main.append(h("div", { class: "placeholder" }, h("h1", {}, t("stage_" + stage)),
-    h("p", {}, t("not_built")), h("p", { class: "small" }, t("not_built_body"))));
+  return outputView(p);
 }
 
 function closeStageDialog(p, stage, open = { errors: 0, questions: 0, notes: 0 }, before) {
@@ -147,7 +146,7 @@ async function intakeView(p) {
     h("div", { class: "card" }, h("div", { class: "form" },
       h("label", {}, t("source_file")), h("div", {}, p.source.file, info && info.count ? h("span", { class: "muted" }, ` · ${info.count} ${t("pages")}`) : null),
       cal && cal.configured ? calibreRow(p, cal) : null,
-      field("title"), field("author"), field("year"),
+      field("title"), field("author"), field("year"), field("published_in", t("published_in_hint")),
       field("source_lang", t("lang_hint")), field("target_lang", t("lang_hint")))),
     h("div", { class: "actions" },
       st === "done"
@@ -175,6 +174,99 @@ function calibreRow(p, cal) {
     body = h("div", {}, inp, h("div", { class: "small muted" }, t("calibre_none")));
   }
   return [h("label", {}, t("calibre")), body];
+}
+
+// ----- stage 5: output -------------------------------------------------------
+
+// The order on its three axes (docs/GLOSSARY.md), the files it makes, and
+// the files made. Every change to the order is saved at once.
+async function outputView(p) {
+  const lang = getLang();
+  const url = `/api/projects/${p.id}/output`;
+  let state = await api.get(`${url}?lang=${lang}`);
+  let failed = [];
+  const page = h("div", { class: "page output" });
+  main.append(page);
+
+  const save = async (change) => {
+    try { state = await api.put(`${url}/order?lang=${lang}`, change); render(); } catch (e) { fail(e); }
+  };
+  const checks = (key, values, labelOf, disabled = () => false, hintOf = null) =>
+    h("div", { class: "checks" }, values.map((v) => {
+      const box = h("input", { type: "checkbox", checked: state.order[key].includes(v), disabled: disabled(v) });
+      box.onchange = () => save({ [key]: box.checked ? [...state.order[key], v] : state.order[key].filter((x) => x !== v) });
+      return h("label", { class: "check" + (disabled(v) ? " muted" : "") }, box, labelOf(v),
+        hintOf ? h("span", { class: "small muted" }, " · ", hintOf(v)) : null);
+    }));
+  const choice = (key, values, labelOf) => {
+    const sel = h("select", {}, values.map((v) => h("option", { value: v, selected: state.order[key] === v }, labelOf(v))));
+    sel.onchange = () => save({ [key]: sel.value });
+    return sel;
+  };
+  const size = (n) => n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} kB`;
+
+  function render() {
+    page.innerHTML = "";
+    const st = p.stages.output.status;
+    page.append(h("h1", {}, t("stage_output")));
+    if (!state.ready) {
+      page.append(h("p", { class: "empty" }, t("out_none")));
+      return;
+    }
+    const o = state.order;
+    const paged = (v) => v !== "reflow" && !state.source_is_pdf;
+    const title = h("input", { value: o.title || "", style: "width:100%" });
+    title.onchange = () => save({ title: title.value });
+    page.append(
+      h("h2", {}, t("out_order")),
+      h("div", { class: "card form" },
+        h("label", {}, t("out_title")), h("div", {}, title, h("div", { class: "small muted" }, t("out_title_hint"))),
+        h("label", {}, t("out_text")), h("div", {},
+          checks("texts", ["reading", "study"], (v) => t("text_" + v)),
+          h("div", { class: "small muted" }, state.enrichments ? t("out_enrichments", { n: state.enrichments }) : t("out_no_enrichments"))),
+        h("label", {}, t("out_setting")), h("div", {},
+          checks("settings", ["reference", "reflow", "tablet", "synopsis"], (v) => t("set_" + v), paged, (v) => t("set_" + v + "_hint")),
+          state.source_is_pdf ? null : h("div", { class: "small muted" }, t("out_needs_pdf"))),
+        o.settings.includes("reflow") ? [h("label", {}, t("out_marks")), h("div", {}, choice("marks", ["margin", "inline"], (v) => t("marks_" + v)))] : null,
+        o.settings.includes("synopsis") && state.source_is_pdf ? [h("label", {}, t("out_overrun")), h("div", {}, choice("overrun", ["extra", "extended"], (v) => t("overrun_" + v)))] : null,
+        h("label", {}, t("out_files")), checks("files", ["md", "pdf", "epub", "docx"], (v) => t("file_" + v))),
+      h("h2", {}, t("out_plan")),
+      h("div", { class: "card" },
+        state.plan.length
+          ? h("ul", { class: "files" }, state.plan.map((it) => h("li", {}, it.name)))
+          : h("p", { class: "muted" }, t("out_plan_none")),
+        h("div", { class: "small muted" }, t("out_folder"), " ", h("code", {}, state.folder)),
+        h("div", { class: "actions" },
+          h("button", { class: "primary", disabled: !state.plan.length, onclick: make }, t("out_make")),
+          h("button", { onclick: () => api.post(`${url}/reveal`).catch(fail) }, t("out_open_folder")))));
+    if (failed.length) {
+      page.append(h("div", { class: "card error-card" }, h("p", {}, t("out_failed", { n: failed.length })),
+        h("ul", { class: "files" }, failed.map((f) => h("li", {}, f.name, h("pre", { class: "small" }, f.error))))));
+    }
+    if (state.made.length) {
+      page.append(h("h2", {}, t("out_made")), h("div", { class: "card" }, h("ul", { class: "files" },
+        state.made.slice().reverse().map((m) => h("li", {},
+          m.exists ? h("a", { href: `${url}/file?name=${encodeURIComponent(m.name)}`, target: "_blank" }, m.name) : h("span", { class: "muted" }, m.name),
+          h("span", { class: "small muted" }, " · ", new Date(m.made).toLocaleString(), " · ", size(m.bytes), " · ", t("out_from", { v: m.version }),
+            m.exists ? "" : ` · ${t("out_missing")}`),
+          m.current ? null : h("span", { class: "small warn" }, " · ", t("out_outdated", { v: state.version })))))));
+    }
+    page.append(h("div", { class: "actions" }, st === "done"
+      ? h("button", { onclick: () => api.post(`/api/projects/${p.id}/stages/output/open`).then(route).catch(fail) }, t("reopen_stage"))
+      : h("button", { onclick: () => api.post(`/api/projects/${p.id}/stages/output/close`, { next: null }).then(route).catch(fail) }, t("close_output"))));
+  }
+
+  async function make() {
+    try {
+      const job = await api.post(`${url}/run`, { lang });
+      const done = await follow(job, t("job_output"));
+      failed = (done.result && done.result.failed) || [];
+      state = await api.get(`${url}?lang=${lang}`);
+      render();
+    } catch (e) { fail(e); }
+  }
+
+  render();
 }
 
 // ----- stages 2 and 3: master and source text --------------------------------
@@ -1019,6 +1111,7 @@ async function settingsView() {
   setTop(null);
   const s = await api.get("/api/settings");
   const root = h("input", { value: s.root, style: "width:100%" });
+  const outDir = h("input", { value: s.output_dir || "", style: "width:100%" });
   const calibreLib = h("input", { value: s.calibre_library || "", style: "width:100%" });
   const theme = h("select", {}, ["system", "light", "dark"].map((v) => h("option", { value: v, selected: (localStorage.getItem("translatio.theme") || "system") === v }, t("theme_" + v))));
   const keys = {}, bases = {};
@@ -1042,6 +1135,7 @@ async function settingsView() {
     Object.entries(s.prices || {}).map(([m, [i, o]]) => `${m} ${i} ${o}`).join("\n"));
   main.append(h("div", { class: "page" }, h("h1", {}, t("settings")),
     h("h2", {}, t("s_projects")), h("div", { class: "card" }, root),
+    h("h2", {}, t("s_output")), h("div", { class: "card" }, outDir, h("div", { class: "small muted" }, t("s_output_hint"))),
     h("h2", {}, t("s_calibre")), h("div", { class: "card" }, calibreLib, h("div", { class: "small muted" }, t("s_calibre_hint"))),
     h("h2", {}, t("s_interface")), h("div", { class: "card form" }, h("label", {}, t("s_theme")), theme),
     h("h2", {}, t("s_providers")), h("div", { class: "card form" }, provRows),
@@ -1055,7 +1149,7 @@ async function settingsView() {
       const pr = {};
       for (const line of prices.value.split("\n")) { const [m, i, o] = line.trim().split(/\s+/); if (m && !isNaN(+i) && !isNaN(+o)) pr[m] = [+i, +o]; }
       try {
-        await api.put("/api/settings", { root: root.value.trim(), calibre_library: calibreLib.value.trim(), providers, tasks, prices: pr });
+        await api.put("/api/settings", { root: root.value.trim(), output_dir: outDir.value.trim(), calibre_library: calibreLib.value.trim(), providers, tasks, prices: pr });
         applyTheme(theme.value);
         toast(t("saved")); route();
       } catch (e) { fail(e); }

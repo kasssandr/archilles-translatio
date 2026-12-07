@@ -28,9 +28,20 @@ pages and its note numbers are what a reader cites, and every setting's colophon
 by the original*, *Zitiert wird nach dem Original*. Not *Vorlage*, which in German means the
 printed original as often as a template.
 
+The colophon cites the original from what the intake knows of it: author, title, year, and
+where it appeared, *published in*, *Erschienen in* (code `published_in`): a journal or a
+collection with volume, year and pages, or for a book place and publisher. Behind the
+citation it says that the text is a translation, from which language, and that it was made
+with the help of AI: *Übersetzung aus dem Englischen, KI-gestützt (Translatio, …)*,
+*Translated from English, with the help of AI (Translatio, …)*.
+
 ## Outputs
 
 An output is one choice on each of three axes: which text, how it is set, and in which file.
+An order of stage 5 may choose several on each; it makes every combination, and each file's
+name says which it is: `Breier - Wenn du nicht der König bist (Lesefassung, Fließsatz).pdf`.
+Where the text carries no enrichments, the reading and the study version are one text, made
+once, and the name leaves the version out.
 The *reading version, reflow* is a clean PDF that runs on with the original's page numbers as
 marks. The *study version, reference* is a PDF page for page with the enrichments as lettered
 notes.

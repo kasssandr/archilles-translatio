@@ -81,6 +81,9 @@ class Project:
             "title": stem,
             "author": "",
             "year": "",
+            # Where the original appeared: a journal or a collection with
+            # volume, year and pages, or for a book place and publisher.
+            "published_in": "",
             "source_lang": "",
             "target_lang": "",
             "source": {"file": Path(filename).name, "ref": origin or f"file:{filename}"},
@@ -157,6 +160,7 @@ class Project:
     def summary(self) -> dict:
         d = {k: self.data[k] for k in ("id", "title", "author", "year", "source_lang",
                                        "target_lang", "source", "created", "stages")}
+        d["published_in"] = self.data.get("published_in", "")   # not in projects made before it
         d["versions"] = {s: len(self.versions(s)) for s in VERSIONED}
         return d
 
@@ -178,7 +182,7 @@ class Project:
 
     def update_meta(self, meta: dict) -> None:
         with self.lock:
-            for k in ("title", "author", "year", "source_lang", "target_lang"):
+            for k in ("title", "author", "year", "published_in", "source_lang", "target_lang"):
                 if k in meta:
                     self.data[k] = str(meta[k]).strip()
             self.save()

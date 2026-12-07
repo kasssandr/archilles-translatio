@@ -44,6 +44,26 @@ def candidates(library: Path, filename: str) -> list[dict]:
         return _describe(con, ids)
 
 
+def details(library: Path, book_id: int) -> dict:
+    """What a citation of the title needs beyond title and author: its
+    publisher, the year of its publication and its DOI, where Calibre knows
+    them. Calibre's date for an unknown publication date is the year 101."""
+    out: dict[str, str] = {}
+    with closing(_connect(library)) as con:
+        row = con.execute("SELECT pubdate FROM books WHERE id = ?", (int(book_id),)).fetchone()
+        if row and row[0] and not str(row[0]).startswith("0101"):
+            out["year"] = str(row[0])[:4]
+        row = con.execute("SELECT p.name FROM books_publishers_link l JOIN publishers p "
+                          "ON p.id = l.publisher WHERE l.book = ?", (int(book_id),)).fetchone()
+        if row and row[0]:
+            out["publisher"] = row[0]
+        row = con.execute("SELECT val FROM identifiers WHERE book = ? AND lower(type) = 'doi'",
+                          (int(book_id),)).fetchone()
+        if row and row[0]:
+            out["doi"] = row[0]
+    return out
+
+
 def book(library: Path, book_id: int) -> dict | None:
     """Title and authors of one Calibre id, or None."""
     with closing(_connect(library)) as con:

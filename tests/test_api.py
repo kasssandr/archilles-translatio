@@ -449,3 +449,64 @@ def test_an_epub_goes_the_same_way_without_page_images(client, env, monkeypatch)
 def test_a_file_translatio_cannot_read_is_refused(client, env):
     r = client.post("/api/projects", files={"file": ("x.odt", b"x", "application/octet-stream")}, data={"meta": "{}"})
     assert r.status_code == 415
+
+
+def test_the_output_sets_the_translation_as_ordered(client, env, monkeypatch):
+    import pymupdf
+    pid = _translated(client, env, monkeypatch)
+    assert client.get("/api/settings").json()["output_dir"].endswith("Output")
+    s = client.get(f"/api/projects/{pid}/output?lang=de").json()
+    assert s["ready"] and s["source_is_pdf"] and s["enrichments"] == 0
+    # The fake translation puts its mark before the heading too: no heading
+    # opens the text, and the files are named by the intake's title.
+    assert s["order"]["title"] == ""
+    assert [i["name"] for i in s["plan"]] == ["Sample Article (Fließsatz).pdf"]
+
+    s = client.put(f"/api/projects/{pid}/output/order?lang=de", json={
+        "texts": ["reading", "study"], "settings": ["reflow", "synopsis", "bogus"],
+        "files": ["md", "pdf", "epub", "docx"], "title": "Der Tempel"}).json()
+    # Without enrichments both versions are one text, made once and not named.
+    assert [i["name"] for i in s["plan"]] == [
+        "Der Tempel.md", "Sample Article (Master).md", "Der Tempel (Fließsatz).pdf",
+        "Der Tempel (Synopse).pdf", "Der Tempel.epub", "Der Tempel.docx"]
+
+    job = wait(client, client.post(f"/api/projects/{pid}/output/run", json={"lang": "de"}).json()["id"])
+    assert job["status"] == "done", job
+    assert job["result"]["failed"] == [] and len(job["result"]["made"]) == 6
+    s = client.get(f"/api/projects/{pid}/output?lang=de").json()
+    assert all(m["exists"] and m["current"] for m in s["made"])
+
+    out = env / "projects" / "Output"
+    md = (out / "Der Tempel.md").read_text(encoding="utf-8")
+    assert 'title: "Der Tempel"' in md and 'language: "de"' in md and 'original_language: "en"' in md
+    assert "original_title:" in md and (out / "Der Tempel.md.pagination.json").is_file()
+    assert "DE The old temple" not in (out / "Sample Article (Master).md").read_text(encoding="utf-8")
+    pdf = pymupdf.open(out / "Der Tempel (Fließsatz).pdf")
+    assert "Der Tempel" in pdf[0].get_text()
+    assert "Original: " in pdf[1].get_text() and "Der Tempel.md" in pdf[1].get_text()
+
+    r = client.get(f"/api/projects/{pid}/output/file", params={"name": "Der Tempel (Fließsatz).pdf"})
+    assert r.status_code == 200 and r.content[:4] == b"%PDF"
+    assert r.headers["content-disposition"].startswith("inline")
+    assert client.get(f"/api/projects/{pid}/output/file", params={"name": "../project.json"}).status_code == 404
+
+
+def test_the_output_names_the_versions_where_the_text_is_enriched(client, env, monkeypatch):
+    from translatio import output
+    pid = _translated(client, env, monkeypatch)
+    t = client.get(f"/api/projects/{pid}/text/translation").json()
+    text = t["text"].replace("Its builders", "Its builders [Übers.: its masons]", 1)
+    client.put(f"/api/projects/{pid}/text/translation", json={"text": text, "sha": t["sha"]})
+    client.post(f"/api/projects/{pid}/text/translation/commit", json={"label": "enriched"})
+    s = client.put(f"/api/projects/{pid}/output/order?lang=en", json={
+        "texts": ["reading", "study"], "settings": ["reference", "tablet"], "files": ["pdf", "epub"]}).json()
+    assert s["enrichments"] == 1
+    assert [i["name"] for i in s["plan"]] == [
+        "Sample Article (reading version, reference).pdf", "Sample Article (reading version, tablet).pdf",
+        "Sample Article (study version, reference).pdf", "Sample Article (study version, tablet).pdf",
+        "Sample Article (reading version).epub", "Sample Article (study version).epub"]
+    # An original that is no PDF has no pages to keep: only the reflow remains.
+    monkeypatch.setattr(output, "source_is_pdf", lambda p: False)
+    s = client.put(f"/api/projects/{pid}/output/order?lang=en", json={"settings": ["reference", "reflow"]}).json()
+    assert [i["name"] for i in s["plan"] if i["kind"] == "pdf"] == [
+        "Sample Article (reading version, reflow).pdf", "Sample Article (study version, reflow).pdf"]

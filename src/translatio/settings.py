@@ -1,4 +1,4 @@
-"""User settings: project root, Calibre library, interface, model providers and the model per task.
+"""User settings: project root, output folder, Calibre library, interface, model providers and the model per task.
 
 Kept in one JSON file in the user's config directory, never inside a project,
 so a project folder can be passed on without its owner's keys.
@@ -17,6 +17,8 @@ TASKS = ("correction", "translation", "questions")
 
 DEFAULTS: dict = {
     "root": "",
+    # Where stage 5 puts the files it makes; empty is "Output" in the root.
+    "output_dir": "",
     # A Calibre library (the folder with metadata.db). With it a new project
     # looks up which Calibre title its file is; empty leaves Calibre out.
     "calibre_library": "",
@@ -51,18 +53,32 @@ def _merge(base: dict, over: dict) -> dict:
     return out
 
 
-def load() -> dict:
+def _stored() -> dict:
     p = _path()
     data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
-    s = _merge(DEFAULTS, data)
+    return _merge(DEFAULTS, data)
+
+
+def _filled(s: dict) -> dict:
+    """The settings with the folders a setting leaves empty: derived anew on
+    every load and never stored, so that the output folder follows the root."""
+    s = copy.deepcopy(s)
     if not s["root"]:
         s["root"] = str(paths.default_root())
+    if not s["output_dir"]:
+        s["output_dir"] = str(Path(s["root"]) / "Output")
     return s
+
+
+def load() -> dict:
+    return _filled(_stored())
 
 
 def save(new: dict) -> dict:
     with _lock:
-        s = _merge(load(), new)
+        s = _merge(_stored(), new)
+        if s.get("output_dir") and s["output_dir"] == _filled({**s, "output_dir": ""})["output_dir"]:
+            s["output_dir"] = ""            # the default, kept as such
         if "prices" in new:                 # a price list is replaced, not merged
             s["prices"] = dict(new["prices"])
         p = _path()
@@ -70,7 +86,7 @@ def save(new: dict) -> dict:
         tmp = p.with_suffix(".tmp")
         tmp.write_text(json.dumps(s, indent=1, ensure_ascii=False), encoding="utf-8")
         tmp.replace(p)
-        return s
+        return _filled(s)
 
 
 def public(s: dict) -> dict:
@@ -86,6 +102,12 @@ def root() -> Path:
     r = Path(load()["root"])
     r.mkdir(parents=True, exist_ok=True)
     return r
+
+
+def output_dir() -> Path:
+    d = Path(load()["output_dir"]).expanduser()
+    d.mkdir(parents=True, exist_ok=True)
+    return d
 
 
 def calibre_library() -> Path | None:
