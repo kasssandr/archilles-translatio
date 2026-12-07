@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sqlite3
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -11,7 +12,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from translatio import __version__, anchors, checks, correction, diffing, jobs, pages, pipeline, readers, settings, template, translate
+from translatio import __version__, anchors, calibre, checks, correction, diffing, jobs, pages, pipeline, readers, settings, template, translate
 from translatio.project import STAGES, VERSIONED, Project, ProjectError
 
 WEB = Path(__file__).parent / "web"
@@ -125,6 +126,55 @@ async def create_project(file: UploadFile = File(...), meta: str = Form("{}")):
     content = await file.read()
     p = Project.create(settings.root(), name, content, meta=json.loads(meta or "{}"))
     pipeline.take_metadata(p)
+    library = settings.calibre_library()
+    if library:
+        try:
+            found = calibre.candidates(library, name)
+        except (OSError, sqlite3.Error):         # a locked or odd library never stops a project
+            found = []
+        if len(found) == 1:
+            p.set_calibre(found[0], fill=True)
+    return p.summary()
+
+
+@app.get("/api/projects/{pid}/calibre")
+def get_calibre(pid: str):
+    """The Calibre title the project names, or, while it names none, the
+    titles its file name fits."""
+    p = _project(pid)
+    library = settings.calibre_library()
+    current = p.data["source"].get("calibre_id")
+    out = {"configured": library is not None, "id": current, "book": None, "candidates": []}
+    if library is None:
+        return out
+    try:
+        if current is not None:
+            out["book"] = calibre.book(library, current)
+        else:
+            out["candidates"] = calibre.candidates(library, p.data["source"]["file"])
+    except (OSError, sqlite3.Error):
+        pass
+    return out
+
+
+class CalibreChoice(BaseModel):
+    id: int | None = None
+
+
+@app.put("/api/projects/{pid}/calibre")
+def put_calibre(pid: str, body: CalibreChoice):
+    p = _project(pid)
+    if body.id is None:
+        p.set_calibre(None)
+        return p.summary()
+    library = settings.calibre_library()
+    book = {"id": body.id}
+    if library is not None:
+        found = calibre.book(library, body.id)
+        if found is None:
+            raise HTTPException(404, f"no Calibre title {body.id}")
+        book = found
+    p.set_calibre(book)
     return p.summary()
 
 

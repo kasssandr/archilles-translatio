@@ -120,6 +120,22 @@ class Project:
         d["versions"] = {s: len(self.versions(s)) for s in VERSIONED}
         return d
 
+    def set_calibre(self, book: dict | None, *, fill: bool = False) -> None:
+        """Name the Calibre title this project's source is (``book`` with an
+        ``id``), or forget it (``None``). With ``fill`` an untouched title and
+        an empty author are taken from Calibre."""
+        with self.lock:
+            if book is None:
+                self.data["source"].pop("calibre_id", None)
+            else:
+                self.data["source"]["calibre_id"] = int(book["id"])
+                if fill and book.get("title") and self.data["title"] == Path(self.data["source"]["file"]).stem:
+                    self.data["title"] = book["title"]
+                if fill and book.get("authors") and not self.data["author"]:
+                    self.data["author"] = book["authors"]
+            self.save()
+        self.log("calibre", calibre_id=self.data["source"].get("calibre_id"))
+
     def update_meta(self, meta: dict) -> None:
         with self.lock:
             for k in ("title", "author", "year", "source_lang", "target_lang"):
