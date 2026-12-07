@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from translatio import __version__, anchors, calibre, checks, correction, diffing, jobs, pages, pipeline, readers, settings, template, translate
+from translatio import __version__, anchors, calibre, checks, correction, diffing, jobs, pages, pipeline, preparation, readers, settings, translate
 from translatio.project import STAGES, VERSIONED, Project, ProjectError
 
 WEB = Path(__file__).parent / "web"
@@ -201,8 +201,8 @@ def close_stage(pid: str, stage: str, body: StageMove):
     p = _project(pid)
     if body.next and body.next not in STAGES:
         raise HTTPException(400, "unknown next stage")
-    if stage == template.STAGE and p.latest(stage):
-        template.write_briefing(p)
+    if stage == preparation.STAGE and p.latest(stage):
+        preparation.write_briefing(p)
     p.close_stage(stage, body.next)
     return p.summary()
 
@@ -423,53 +423,53 @@ def discard_proposal(pid: str, prop: str):
     return {"ok": True}
 
 
-# ----- stage 3: the template -----------------------------------------------
+# ----- stage 3: the preparation, the source text ----------------------------
 
-@app.post("/api/projects/{pid}/template/prepare")
-def template_prepare(pid: str):
+@app.post("/api/projects/{pid}/preparation/prepare")
+def preparation_prepare(pid: str):
     p = _project(pid)
-    if p.latest(template.STAGE):
-        p.commit_working(template.STAGE, label="before a new translate-prep")
-    return {"version": template.prepare(p)}
+    if p.latest(preparation.STAGE):
+        p.commit_working(preparation.STAGE, label="before a new translate-prep")
+    return {"version": preparation.prepare(p)}
 
 
-@app.get("/api/projects/{pid}/template/plan")
-def template_plan(pid: str):
+@app.get("/api/projects/{pid}/preparation/plan")
+def preparation_plan(pid: str):
     p = _project(pid)
-    return {**template.load_plan(p), "master_moved": template.master_moved(p),
-            "label": template.label_for(p.data.get("target_lang", ""))}
+    return {**preparation.load_plan(p), "master_moved": preparation.master_moved(p),
+            "label": preparation.label_for(p.data.get("target_lang", ""))}
 
 
-@app.put("/api/projects/{pid}/template/plan")
-def template_plan_put(pid: str, body: dict):
-    return template.save_plan(_project(pid), body)
+@app.put("/api/projects/{pid}/preparation/plan")
+def preparation_plan_put(pid: str, body: dict):
+    return preparation.save_plan(_project(pid), body)
 
 
-@app.post("/api/projects/{pid}/template/scan/estimate")
-def template_scan_estimate(pid: str):
-    return template.estimate(_project(pid))
+@app.post("/api/projects/{pid}/preparation/scan/estimate")
+def preparation_scan_estimate(pid: str):
+    return preparation.estimate(_project(pid))
 
 
-@app.post("/api/projects/{pid}/template/scan")
-def template_scan(pid: str):
+@app.post("/api/projects/{pid}/preparation/scan")
+def preparation_scan(pid: str):
     p = _project(pid)
-    if not p.working_text(template.STAGE):
-        raise HTTPException(400, "make the template first")
+    if not p.working_text(preparation.STAGE):
+        raise HTTPException(400, "make the source text first")
     try:
-        job = jobs.start("template_scan", pid, lambda j: template.scan(p, j))
+        job = jobs.start("preparation_scan", pid, lambda j: preparation.scan(p, j))
     except RuntimeError as e:
         raise HTTPException(409, str(e))
     return job.public()
 
 
-@app.post("/api/projects/{pid}/template/apply")
-def template_apply(pid: str):
-    return template.apply(_project(pid))
+@app.post("/api/projects/{pid}/preparation/apply")
+def preparation_apply(pid: str):
+    return preparation.apply(_project(pid))
 
 
-@app.get("/api/projects/{pid}/template/briefing")
-def template_briefing(pid: str):
-    return {"text": template.briefing(_project(pid))}
+@app.get("/api/projects/{pid}/preparation/briefing")
+def preparation_briefing(pid: str):
+    return {"text": preparation.briefing(_project(pid))}
 
 
 # ----- stage 4: the translation ---------------------------------------------

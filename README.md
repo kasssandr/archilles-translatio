@@ -18,9 +18,9 @@ only you close a stage, and you decide what comes next.
 
 | Stage | Closed when |
 |---|---|
-| 1 Intake | the source, its languages and metadata are settled |
+| 1 Intake | the original, its languages and metadata are settled |
 | 2 Master | the transcription in the original language is faithful and ready to translate |
-| 3 Template | quotations in third languages and name forms are decided |
+| 3 Preparation | quotations in third languages and name forms are decided; the result is the source text the translation is made from |
 | 4 Translation | the translation is complete and checked |
 | 5 Output | the formats you ordered (Markdown, EPUB, PDF) are made and delivered |
 
@@ -35,8 +35,7 @@ leaves a version; nothing is overwritten. The working copy is a plain Markdown f
 may also edit it in any other editor; Translatio takes such a change in as a version of
 its own.
 
-**Status:** under construction. This release holds stages 1 and 2. Template, translation
-and output follow.
+**Status:** under construction. This release holds stages 1 to 4; the output follows.
 
 ## Install and start
 

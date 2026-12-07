@@ -196,7 +196,7 @@ def test_typing_zoom_divider_and_hiding(server, client, env, engine):
 
 
 @pytest.mark.parametrize("engine", ENGINES)
-def test_template_stage(server, client, env, engine, monkeypatch):
+def test_preparation_stage(server, client, env, engine, monkeypatch):
     from translatio import models
     pdf = make_pdf(env / "s.pdf")
     pid = client.post("/api/projects", files={"file": ("Sample.pdf", pdf.read_bytes())},
@@ -205,7 +205,7 @@ def test_template_stage(server, client, env, engine, monkeypatch):
     t = client.get(f"/api/projects/{pid}/text/master").json()
     client.put(f"/api/projects/{pid}/text/master",
                json={"text": t["text"].replace("old temple", "old temple (templum Domini)", 1), "sha": t["sha"]})
-    client.post(f"/api/projects/{pid}/stages/master/close", json={"next": "template"})
+    client.post(f"/api/projects/{pid}/stages/master/close", json={"next": "preparation"})
 
     def fake(provider, conf, model, system, parts, **kw):
         out = {"passages": [], "names": []}
@@ -225,8 +225,8 @@ def test_template_stage(server, client, env, engine, monkeypatch):
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.add_init_script("localStorage.setItem('translatio.lang','en')")
-        page.goto(f"{server}/#/p/{pid}/template")
-        page.get_by_role("button", name="Make the template").click()
+        page.goto(f"{server}/#/p/{pid}/preparation")
+        page.get_by_role("button", name="Make the source text").click()
         page.wait_for_selector(".cm-content")
         page.get_by_role("button", name="Find passages and names …").click()
         page.get_by_role("button", name="Start", exact=True).click()
@@ -234,11 +234,11 @@ def test_template_stage(server, client, env, engine, monkeypatch):
         assert "templum Domini" in page.locator(".passage .quote").first.inner_text()
         assert page.locator(".name-group").count() == 1     # same form: not listed
         assert page.locator(".stale-banner").count() == 0
-        page.get_by_role("button", name="Apply to the template").click()
+        page.get_by_role("button", name="Apply to the source text").click()
         page.wait_for_function("() => document.querySelector('.cm-content').innerText.includes('[Übers.: Tempel des Herrn]')")
-        # Latin off: the translation leaves the template again
+        # Latin off: the translation leaves the source text again
         page.locator(".prep label.check.indent input").uncheck()
-        page.get_by_role("button", name="Apply to the template").click()
+        page.get_by_role("button", name="Apply to the source text").click()
         page.wait_for_function("() => !document.querySelector('.cm-content').innerText.includes('Tempel des Herrn')")
         browser.close()
         assert errors == []
@@ -247,8 +247,8 @@ def test_template_stage(server, client, env, engine, monkeypatch):
 @pytest.mark.parametrize("engine", ENGINES)
 def test_translation_stage(server, client, env, engine, monkeypatch):
     from translatio import models, translate
-    from test_api import _to_template
-    pid = _to_template(client, env)
+    from test_api import _to_preparation
+    pid = _to_preparation(client, env)
 
     def fake(provider, conf, model, system, parts, **kw):
         batch = translate.SPLIT.split(parts[-1]["text"])
@@ -278,8 +278,8 @@ def test_translation_stage(server, client, env, engine, monkeypatch):
 @pytest.mark.parametrize("engine", ENGINES)
 def test_synopsis_paste_and_translate_anew(server, client, env, engine, monkeypatch):
     from translatio import models, translate
-    from test_api import _to_template
-    pid = _to_template(client, env)
+    from test_api import _to_preparation
+    pid = _to_preparation(client, env)
 
     def fake(provider, conf, model, system, parts, **kw):
         if "Their remark" in system:
@@ -329,7 +329,7 @@ def test_synopsis_paste_and_translate_anew(server, client, env, engine, monkeypa
         # the left pane switches to the page images and back
         page.locator(".seg button", has_text="PDF").click()
         assert page.locator(".pages").is_visible() and not page.locator(".synopsis").is_visible()
-        page.locator(".seg button", has_text="Original").click()
+        page.locator(".seg button", has_text="Source text").click()
         assert page.locator(".synopsis").is_visible()
         page.wait_for_timeout(1600)       # autosave
         browser.close()

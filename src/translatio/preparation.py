@@ -1,4 +1,5 @@
-"""Stage 3, the template: the master made ready for translation.
+"""Stage 3, the preparation: the master made ready for translation, the
+source text.
 
 Scriptor's translation profile protects what a translator must leave alone
 (titles, references, URLs) with <dnt>…</dnt>. Here two things are added, both
@@ -6,14 +7,14 @@ proposed by a model and decided by the person:
 
 * passages in a third language -- neither the source's nor the target's:
   Greek, Latin, Hebrew … -- stay as they stand and may get a translation into
-  the target language beside them, ``[Übers.: …]``. Decided on three levels:
+  the target language beside them, ``[Transl.: …]``. Decided on three levels:
   all of them, per language, per passage.
 * the names whose usual form in the target language differs from the text's
   (Johanan b. Zakkai -> Jochanan ben Sakkai). The confirmed list goes into the
   briefing the translating model reads.
 
-The decisions live in ``template/plan.json``; applying them writes a new
-version of the template. Applying is repeatable: a passage already protected
+The decisions live in ``preparation/plan.json``; applying them writes a new
+version of the source text. Applying is repeatable: a passage already protected
 is found again, and its translation replaced or taken away.
 """
 
@@ -27,7 +28,7 @@ from translatio import models, settings
 from translatio.jobs import Job
 from translatio.project import Project, ProjectError, now
 
-STAGE = "template"
+STAGE = "preparation"
 
 # The word that introduces a translation, in the target language.
 LABELS = {"de": "Übers.", "en": "Transl.", "fr": "Trad.", "it": "Trad.", "es": "Trad.", "pt": "Trad.",
@@ -82,10 +83,10 @@ def wanted(plan: dict, passage: dict) -> bool:
     return bool(plan["third"].get("all", True))
 
 
-# ----- making the template ----------------------------------------------------
+# ----- making the source text -------------------------------------------------
 
 def prepare(project: Project) -> int:
-    """The template's first version: Scriptor's translation profile of the
+    """The source text's first version: Scriptor's translation profile of the
     master as it was closed."""
     from scriptor.reflow.translation import prepare_translation
 
@@ -104,7 +105,7 @@ def prepare(project: Project) -> int:
 
 
 def master_moved(project: Project) -> bool:
-    """The master was closed again after the template was made from it."""
+    """The master was closed again after the source text was made from it."""
     vs = project.versions(STAGE)
     made_from = next((v.get("master") for v in vs if v.get("master")), None)
     closed = project.stage("master").get("closed_version")
@@ -263,7 +264,7 @@ def scan(project: Project, job: Job) -> dict:
     plan["scanned"] = {"at": now(), "provider": task["provider"], "model": task["model"],
                        "tokens_in": tin, "tokens_out": tout, "failures": failures}
     save_plan(project, plan)
-    project.log("template_scan", passages=found_p, names=found_n, failures=len(failures),
+    project.log("preparation_scan", passages=found_p, names=found_n, failures=len(failures),
                 tokens_in=tin, tokens_out=tout)
     return {"passages": found_p, "names": found_n, "failures": failures}
 
@@ -355,7 +356,7 @@ def _protected(text: str) -> list[tuple[int, int]]:
 
 def apply(project: Project) -> dict:
     """Protect every passage and put the wanted translations beside them, in a
-    new version of the template. Repeatable."""
+    new version of the source text. Repeatable."""
     plan = load_plan(project)
     lab = label_for(project.data.get("target_lang", ""))
     text = project.working_text(STAGE)

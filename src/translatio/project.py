@@ -5,6 +5,8 @@ Everything lives as readable files in the project's folder::
     project.json      metadata, source, languages, state of each stage
     source/           the copy of the original
     master/           v001.md + v001.json …, current.md (working copy), pagination.json
+    preparation/      the source text, versioned the same way; plan.json, briefing.md
+    translation/      the translation, versioned the same way; run.json
     notes.json        notes and questions, each with an anchor
     log.jsonl         what happened when
 
@@ -26,8 +28,12 @@ from pathlib import Path
 
 from translatio import anchors
 
-STAGES = ("intake", "master", "template", "translation", "output")
-VERSIONED = ("master", "template", "translation")
+STAGES = ("intake", "master", "preparation", "translation", "output")
+VERSIONED = ("master", "preparation", "translation")
+
+# Stage 3 was called "template" until 2026-12. A project from then is moved
+# on to the present names when it is opened (``Project._rename_stages``).
+RENAMED = {"template": "preparation"}
 
 _locks: dict[str, threading.RLock] = {}
 
@@ -55,6 +61,8 @@ class Project:
         self.dir = Path(folder)
         self.lock = _locks.setdefault(str(self.dir.resolve()), threading.RLock())
         self.data = json.loads((self.dir / "project.json").read_text(encoding="utf-8"))
+        if any(old in self.data.get("stages", {}) for old in RENAMED):
+            self._rename_stages()
 
     # ----- creation and listing -------------------------------------------
 
@@ -97,6 +105,38 @@ class Project:
                 except (OSError, ValueError):
                     pass
         return out
+
+    def _rename_stages(self) -> None:
+        """Move a project on from a stage's old name to its present one: in
+        ``project.json``, the stage's folder, the notes, and the translation's
+        run and versions, which name the version of stage 3 they come from."""
+        with self.lock:
+            for old, new in RENAMED.items():
+                stages = self.data.get("stages", {})
+                if old not in stages:
+                    continue
+                self.data["stages"] = {(new if k == old else k): v for k, v in stages.items()}
+                if old in self.data.get("working", {}):
+                    self.data["working"][new] = self.data["working"].pop(old)
+                if (self.dir / old).is_dir() and not (self.dir / new).exists():
+                    (self.dir / old).rename(self.dir / new)
+                notes = self.notes()
+                if any(n.get("stage") == old for n in notes):
+                    self._save_notes([dict(n, stage=new) if n.get("stage") == old else n
+                                      for n in notes])
+                for path in [self.dir / "translation" / "run.json",
+                             *sorted((self.dir / "translation").glob("v*.json"))]:
+                    if not path.is_file():
+                        continue
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                    for key in (old, f"{old}_sha"):
+                        if key in data:
+                            data[key.replace(old, new)] = data.pop(key)
+                    if isinstance(data.get("label"), str):
+                        data["label"] = data["label"].replace("of template v", "of source text v")
+                    path.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
+                self.save()
+                self.log("stage_renamed", old=old, new=new)
 
     # ----- persistence ----------------------------------------------------
 

@@ -1,4 +1,4 @@
-"""Stage 4, the translation: the template sent to a model in batches.
+"""Stage 4, the translation: the source text sent to a model in batches.
 
 The logic follows the Archillator's, taken over once and gone its own way:
 
@@ -26,7 +26,7 @@ from __future__ import annotations
 import json
 import re
 
-from translatio import models, settings, template
+from translatio import models, preparation, settings
 from translatio.jobs import Job
 from translatio.project import Project, ProjectError, now, sha
 
@@ -62,11 +62,11 @@ never put it in square brackets.
 # ----- the paragraphs ---------------------------------------------------------
 
 def _source(project: Project) -> tuple[str, int]:
-    st = project.stage(template.STAGE)
-    n = st.get("closed_version") or project.latest(template.STAGE)
+    st = project.stage(preparation.STAGE)
+    n = st.get("closed_version") or project.latest(preparation.STAGE)
     if n is None:
-        raise ProjectError("the template has no version yet")
-    return project.read_version(template.STAGE, n), n
+        raise ProjectError("the source text has no version yet")
+    return project.read_version(preparation.STAGE, n), n
 
 
 def split(text: str) -> tuple[str, list[str]]:
@@ -100,8 +100,8 @@ def _save_run(project: Project, run: dict) -> None:
 
 
 def _new_run(project: Project, prev: dict | None = None) -> dict:
-    """A run over the present template. With ``prev``, the run of an earlier
-    template, every paragraph whose source is unchanged keeps its
+    """A run over the present source text. With ``prev``, the run of an earlier
+    source text, every paragraph whose source is unchanged keeps its
     translation, as it stands in the working copy (with the person's edits),
     and only what changed is sent again."""
     text, n = _source(project)
@@ -124,15 +124,15 @@ def _new_run(project: Project, prev: dict | None = None) -> dict:
                          "carried": True})
         else:
             segs.append({"src": p, "out": None, "status": "todo", "issues": []})
-    return {"template": n, "template_sha": sha(text), "front": front, "started": now(),
-            "briefing": template.briefing(project), "model": None, "segments": segs}
+    return {"preparation": n, "preparation_sha": sha(text), "front": front, "started": now(),
+            "briefing": preparation.briefing(project), "model": None, "segments": segs}
 
 
 def current_run(project: Project) -> dict:
-    """The run to go on with: the saved one while its template stands,
+    """The run to go on with: the saved one while its source text stands,
     otherwise a new one that carries over what did not change."""
     run_ = load_run(project)
-    if run_ and run_["template_sha"] == sha(_source(project)[0]):
+    if run_ and run_["preparation_sha"] == sha(_source(project)[0]):
         return run_
     return _new_run(project, run_)
 
@@ -144,16 +144,16 @@ def status(project: Project) -> dict:
     except ProjectError:
         return {"run": None, "ready": False}
     if not run:
-        return {"run": None, "ready": True, "template": n}
+        return {"run": None, "ready": True, "preparation": n}
     segs = run["segments"]
     done = sum(s["status"] in ("done", "kept") for s in segs)
-    outdated = run["template_sha"] != sha(text)
+    outdated = run["preparation_sha"] != sha(text)
     changed = sum(x["status"] == "todo" for x in _new_run(project, run)["segments"]) if outdated else 0
-    return {"run": {"template": run["template"], "started": run["started"], "model": run.get("model"),
+    return {"run": {"preparation": run["preparation"], "started": run["started"], "model": run.get("model"),
                     "total": len(segs), "done": done, "failed": sum(s["status"] == "failed" for s in segs),
                     "issues": sum(bool(s["issues"]) for s in segs),
                     "outdated": outdated, "changed": changed, "stopped": run.get("stopped")},
-            "ready": True, "template": n}
+            "ready": True, "preparation": n}
 
 
 def estimate(project: Project) -> dict:
@@ -325,16 +325,16 @@ def assemble(project: Project, fill_with_source: bool = False) -> int:
     text = run_["front"] + ("\n" if run_["front"] else "") + "\n\n".join(DNT_TAG.sub("", p) for p in pars) + "\n"
     if project.latest(STAGE):
         project.commit_working(STAGE, label="before a new translation")
-    label = f"translation of template v{run_['template']:03d}" + (f", {kept} paragraphs in the original" if kept else "")
+    label = f"translation of source text v{run_['preparation']:03d}" + (f", {kept} paragraphs in the source language" if kept else "")
     v = project.add_version(STAGE, text, author="model", label=label, model=run_.get("model"),
-                            template=run_["template"])
+                            preparation=run_["preparation"])
     if project.stage(STAGE)["status"] == "todo":
         project.open_stage(STAGE)
     return v
 
 
 def findings(project: Project, text: str) -> list[dict]:
-    """The translation against its template, paragraph by paragraph, as it
+    """The translation against its source text, paragraph by paragraph, as it
     stands now: notes, page marks, note definitions."""
     run_ = load_run(project)
     if not run_:
@@ -373,12 +373,12 @@ def plain(src: str) -> str:
 
 
 def paragraphs(project: Project) -> dict:
-    """The source side of the synopsis: the template's paragraphs as the
+    """The source side of the synopsis: the source text's paragraphs as the
     translation run took them, one to one with the translation's."""
     run_ = load_run(project)
     if not run_:
         return {"paragraphs": [], "outdated": False}
-    outdated = run_["template_sha"] != sha(_source(project)[0])
+    outdated = run_["preparation_sha"] != sha(_source(project)[0])
     return {"outdated": outdated,
             "paragraphs": [{"src": x["src"], "plain": plain(x["src"]), "status": x["status"],
                             "marks_only": x["status"] == "kept"} for x in run_["segments"]]}
@@ -527,7 +527,7 @@ def retranslate(project: Project, i: int, note: str = "", current: str = "",
     found = issues(DNT_TAG.sub("", seg["src"]), out)
     with project.lock:                       # a run may have saved meanwhile
         fresh = load_run(project)
-        if fresh and fresh["template_sha"] == run_["template_sha"] and i < len(fresh["segments"]):
+        if fresh and fresh["preparation_sha"] == run_["preparation_sha"] and i < len(fresh["segments"]):
             fresh["segments"][i].setdefault("alternatives", []).append(
                 {"at": now(), "model": task["model"], "note": note.strip(), "out": out})
             _save_run(project, fresh)

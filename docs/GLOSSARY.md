@@ -9,22 +9,29 @@ changes with the language. A further interface language adds a column here and a
 
 | Code | English | Deutsch | Closed when |
 |---|---|---|---|
-| `intake` | Intake | Eingang | the source, its languages and metadata are settled |
+| `intake` | Intake | Eingang | the original, its languages and metadata are settled |
 | `master` | Master | Master | the transcription in the original language is faithful and ready to translate |
-| `template` | Template | Vorlage | quotations in third languages and name forms are decided |
+| `preparation` | Preparation | Vorbereitung | quotations in third languages and name forms are decided |
 | `translation` | Translation | Übersetzung | the translation is complete and checked |
 | `output` | Output | Ausgabe | the outputs ordered are made and delivered |
+
+What stage 3 makes is the *source text*, *Ausgangstext*: the master made ready for translation,
+what a translator must leave alone protected, quotations in third languages and the forms of
+names decided. The translation is made from it. Its tab *Passages and names*, *Passagen und
+Namen*, is where those decisions are taken. Until December 2026 stage 3 was called *Template*,
+*Vorlage*; Translatio moves a project of that time on when it opens it.
 
 ## Original
 
 The printed text a master is made from is the *original*, *das Original* (code: `source`). Its
 pages and its note numbers are what a reader cites, and every setting's colophon says so: *Cite
-by the original*, *Zitiert wird nach dem Original*.
+by the original*, *Zitiert wird nach dem Original*. Not *Vorlage*, which in German means the
+printed original as often as a template.
 
 ## Outputs
 
 An output is one choice on each of three axes: which text, how it is set, and in which file.
-The *reading version, reflow* is a clean PDF that runs on with the source's page numbers as
+The *reading version, reflow* is a clean PDF that runs on with the original's page numbers as
 marks. The *study version, reference* is a PDF page for page with the enrichments as lettered
 notes.
 
@@ -35,20 +42,23 @@ notes.
 | `reading` | reading version | Lesefassung | the text without its enrichments |
 | `study` | study version | Studienfassung | the text with its enrichments |
 
+The pair follows the distinction publishers draw between a reading edition and a study
+edition, *Leseausgabe* and *Studienausgabe*.
+
 ### Setting
 
 | Code | English | Deutsch | Meaning | Scriptor |
 |---|---|---|---|---|
-| `reference` | reference | Referenz | one page for every page of the source, with its page numbers; where one is not enough, 50a, 50b | `typeset` |
-| `reflow` | reflow | Fließsatz | broken anew into lines and pages; where a page of the source begins, its number stands in the margin or in the text | `typeset --flow --marks margin` or `inline` |
-| `tablet` | tablet | Tablet | each page of the source on two pages side by side, a on the left, b on the right, for a tablet held sideways or a screen | `typeset --profile tablet` |
+| `reference` | reference | Referenz | one page for every page of the original, with its page numbers; where one is not enough, 50a, 50b | `typeset` |
+| `reflow` | reflow | Fließsatz | broken anew into lines and pages; where a page of the original begins, its number stands in the margin or in the text | `typeset --flow --marks margin` or `inline` |
+| `tablet` | tablet | Tablet | each page of the original on two pages side by side, a on the left, b on the right, for a tablet held sideways or a screen | `typeset --profile tablet` |
 | `synopsis` | synopsis | Synopse | the original's page on the left, the same page translated on the right | `typeset --profile synopse --original` |
 
 *Reflow* is a term of typesetting: the text is freed from the lines and pages it was printed in
 and runs on as the width of the page and the size of the type demand. Its opposite is a fixed
-layout. Scriptor reflows a source once already, when it makes the master (`scriptor reflow`).
+layout. Scriptor reflows the original once already, when it makes the master (`scriptor reflow`).
 
-Reference, tablet and synopsis keep the source's pages, so they need a source with pages: a
+Reference, tablet and synopsis keep the original's pages, so they need an original with pages: a
 PDF.
 
 A synopsis page that needs more room than the original's has two forms (Scriptor:
@@ -68,8 +78,8 @@ told apart, the second is the *synopsis (PDF)*, *Synopse (PDF)*.
 |---|---|---|---|
 | `md` | Markdown | Markdown | the master and the translation as Translatio keeps and archives them |
 | `pdf` | PDF | PDF | in one of the settings above |
-| `epub` | EPUB | EPUB | runs on; the source's pages in its page list, the notes as pop-ups (`scriptor epub`) |
-| `docx` | Word | Word | runs on, with real footnotes and the source's pages as bookmarks; for further editing (`scriptor docx`) |
+| `epub` | EPUB | EPUB | runs on; the original's pages in its page list, the notes as pop-ups (`scriptor epub`) |
+| `docx` | Word | Word | runs on, with real footnotes and the original's pages as bookmarks; for further editing (`scriptor docx`) |
 
 ## Enrichments
 
