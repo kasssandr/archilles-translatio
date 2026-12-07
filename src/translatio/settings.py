@@ -1,4 +1,4 @@
-"""User settings: project root, interface, model providers and the model per task.
+"""User settings: project root, Calibre library, interface, model providers and the model per task.
 
 Kept in one JSON file in the user's config directory, never inside a project,
 so a project folder can be passed on without its owner's keys.
@@ -17,6 +17,9 @@ TASKS = ("correction", "translation", "questions")
 
 DEFAULTS: dict = {
     "root": "",
+    # A Calibre library (the folder with metadata.db). With it a new project
+    # looks up which Calibre title its file is; empty leaves Calibre out.
+    "calibre_library": "",
     "ui_lang": "en",
     "theme": "system",
     "providers": {
@@ -83,3 +86,12 @@ def root() -> Path:
     r = Path(load()["root"])
     r.mkdir(parents=True, exist_ok=True)
     return r
+
+
+def calibre_library() -> Path | None:
+    """The Calibre library a project may name its title in, if one is set and there."""
+    value = (load().get("calibre_library") or "").strip()
+    if not value:
+        return None
+    path = Path(value).expanduser()
+    return path if (path / "metadata.db").is_file() else None

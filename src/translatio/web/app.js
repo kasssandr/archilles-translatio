@@ -141,16 +141,40 @@ async function intakeView(p) {
     return [h("label", {}, t(key)), inp];
   };
   const st = p.stages.intake.status;
+  const cal = await api.get(`/api/projects/${p.id}/calibre`).catch(() => null);
   main.append(h("div", { class: "page" },
     h("h1", {}, t("stage_intake")),
     h("div", { class: "card" }, h("div", { class: "form" },
       h("label", {}, t("source_file")), h("div", {}, p.source.file, info && info.count ? h("span", { class: "muted" }, ` · ${info.count} ${t("pages")}`) : null),
+      cal && cal.configured ? calibreRow(p, cal) : null,
       field("title"), field("author"), field("year"),
       field("source_lang", t("lang_hint")), field("target_lang", t("lang_hint")))),
     h("div", { class: "actions" },
       st === "done"
         ? h("button", { onclick: () => api.post(`/api/projects/${p.id}/stages/intake/open`).then(route).catch(fail) }, t("reopen_stage"))
         : h("button", { class: "primary", onclick: () => closeStageDialog(p, "intake") }, t("close_stage")))));
+}
+
+// The Calibre title of the source: found by file name at the upload, chosen
+// here when several fit, typed in when none does.
+function calibreRow(p, cal) {
+  const choose = (id) => api.put(`/api/projects/${p.id}/calibre`, { id }).then(route).catch(fail);
+  const label = (b) => `#${b.id} · ${b.title}${b.authors ? " — " + b.authors : ""}`;
+  let body;
+  if (cal.id != null) {
+    body = h("div", {}, cal.book ? label(cal.book) : `#${cal.id}`, " ",
+      h("button", { class: "small", onclick: () => choose(null) }, t("calibre_forget")));
+  } else if (cal.candidates.length) {
+    const sel = h("select", { onchange: () => sel.value && choose(+sel.value) },
+      h("option", { value: "" }, t("calibre_pick")),
+      cal.candidates.map((b) => h("option", { value: b.id }, label(b))));
+    body = h("div", {}, sel, h("div", { class: "small muted" }, t("calibre_choose")));
+  } else {
+    const inp = h("input", { type: "number", min: 1, placeholder: t("calibre_id"), style: "width:9em" });
+    inp.onchange = () => inp.value && choose(+inp.value);
+    body = h("div", {}, inp, h("div", { class: "small muted" }, t("calibre_none")));
+  }
+  return [h("label", {}, t("calibre")), body];
 }
 
 // ----- stages 2 and 3: master and template -----------------------------------
@@ -995,6 +1019,7 @@ async function settingsView() {
   setTop(null);
   const s = await api.get("/api/settings");
   const root = h("input", { value: s.root, style: "width:100%" });
+  const calibreLib = h("input", { value: s.calibre_library || "", style: "width:100%" });
   const theme = h("select", {}, ["system", "light", "dark"].map((v) => h("option", { value: v, selected: (localStorage.getItem("translatio.theme") || "system") === v }, t("theme_" + v))));
   const keys = {}, bases = {};
   const provRows = ["gemini", "anthropic", "openai"].flatMap((pv) => {
@@ -1017,6 +1042,7 @@ async function settingsView() {
     Object.entries(s.prices || {}).map(([m, [i, o]]) => `${m} ${i} ${o}`).join("\n"));
   main.append(h("div", { class: "page" }, h("h1", {}, t("settings")),
     h("h2", {}, t("s_projects")), h("div", { class: "card" }, root),
+    h("h2", {}, t("s_calibre")), h("div", { class: "card" }, calibreLib, h("div", { class: "small muted" }, t("s_calibre_hint"))),
     h("h2", {}, t("s_interface")), h("div", { class: "card form" }, h("label", {}, t("s_theme")), theme),
     h("h2", {}, t("s_providers")), h("div", { class: "card form" }, provRows),
     h("h2", {}, t("s_tasks")), h("div", { class: "card form" }, taskRows),
@@ -1029,7 +1055,7 @@ async function settingsView() {
       const pr = {};
       for (const line of prices.value.split("\n")) { const [m, i, o] = line.trim().split(/\s+/); if (m && !isNaN(+i) && !isNaN(+o)) pr[m] = [+i, +o]; }
       try {
-        await api.put("/api/settings", { root: root.value.trim(), providers, tasks, prices: pr });
+        await api.put("/api/settings", { root: root.value.trim(), calibre_library: calibreLib.value.trim(), providers, tasks, prices: pr });
         applyTheme(theme.value);
         toast(t("saved")); route();
       } catch (e) { fail(e); }
