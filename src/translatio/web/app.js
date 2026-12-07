@@ -4,7 +4,7 @@ import { t, finding, setLang, getLang } from "./i18n.js";
 import { h, toast, fail, modal, follow, fmt } from "./ui.js";
 import { createEditor } from "./editor.js";
 
-const STAGES = ["intake", "master", "template", "translation", "output"];
+const STAGES = ["intake", "master", "preparation", "translation", "output"];
 const PROVIDER_NAMES = { gemini: "Gemini", anthropic: "Anthropic", openai: "OpenAI-compatible" };
 const main = document.getElementById("main");
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -107,7 +107,7 @@ async function projectView(id, stage) {
   if (!stage) stage = STAGES.find((s) => p.stages[s].status === "open") || "intake";
   setTop(p, stage);
   if (stage === "intake") return intakeView(p);
-  if (stage === "master" || stage === "template" || stage === "translation") return reviewView(p, stage);
+  if (stage === "master" || stage === "preparation" || stage === "translation") return reviewView(p, stage);
   main.append(h("div", { class: "placeholder" }, h("h1", {}, t("stage_" + stage)),
     h("p", {}, t("not_built")), h("p", { class: "small" }, t("not_built_body"))));
 }
@@ -177,7 +177,7 @@ function calibreRow(p, cal) {
   return [h("label", {}, t("calibre")), body];
 }
 
-// ----- stages 2 and 3: master and template -----------------------------------
+// ----- stages 2 and 3: master and source text --------------------------------
 
 async function reviewView(p, stage) {
   const pid = p.id;
@@ -298,15 +298,15 @@ async function reviewView(p, stage) {
   centre();
   const ro = new ResizeObserver(() => centre()); ro.observe(pagesBox);
 
-  // no text yet: the first Scriptor run, or the template made from the master
+  // no text yet: the first Scriptor run, or the source text made from the master
   if (!data.versions.length) {
     edWrap.append(stage === "master"
       ? h("div", { class: "placeholder" }, h("p", {}, t(readSource ? "first_read" : "first_run", { file: p.source.file })),
           h("button", { class: "primary", onclick: runScriptor }, t(readSource ? "read_source" : "run_scriptor")))
-      : stage === "template"
-      ? h("div", { class: "placeholder" }, h("p", {}, t("first_template")),
-          h("p", { class: "small" }, t("first_template_body")),
-          h("button", { class: "primary", onclick: makeTemplate }, t("make_template")))
+      : stage === "preparation"
+      ? h("div", { class: "placeholder" }, h("p", {}, t("first_source")),
+          h("p", { class: "small" }, t("first_source_body")),
+          h("button", { class: "primary", onclick: makeSource }, t("make_source")))
       : await translationStart());
     grid.classList.add("no-side");
     cleanup = () => { io.disconnect(); ro.disconnect(); };
@@ -372,7 +372,7 @@ async function reviewView(p, stage) {
   window.addEventListener("focus", onFocus);
 
   // coupled scrolling: against the page images (by the paragraphs' place on
-  // the page) or, in stage 4, against the template paragraph by paragraph
+  // the page) or, in stage 4, against the source text paragraph by paragraph
   async function loadLayout() { try { layout = await api.get(`/api/projects/${pid}/layout?stage=${stage}`); } catch (e) { layout = []; } }
   loadLayout();
   let synOn = false, synLayout = [], curPar = null;
@@ -423,7 +423,7 @@ async function reviewView(p, stage) {
   pagesBox.addEventListener("scroll", () => syncFrom("pages"), { passive: true });
   resync = () => syncFrom("editor");
 
-  // stage 4: the synopsis, the template beside the translation, and what can
+  // stage 4: the synopsis, the source text beside the translation, and what can
   // be done to one paragraph: copy it out, paste a version in, translate anew
   const synBox = h("div", { class: "synopsis", hidden: true });
   const synHint = h("div", { class: "syn-hint", hidden: true });
@@ -713,9 +713,9 @@ async function reviewView(p, stage) {
   async function translationStart() {
     const st = await api.get(`/api/projects/${pid}/translation/status`);
     const box = h("div", { class: "placeholder" });
-    if (!st.ready) { box.append(h("p", {}, t("tr_no_template"))); return box; }
+    if (!st.ready) { box.append(h("p", {}, t("tr_no_source"))); return box; }
     const r = st.run;
-    if (!r) box.append(h("p", {}, t("tr_first", { v: String(st.template).padStart(3, "0") })), h("p", { class: "small" }, t("tr_first_body")));
+    if (!r) box.append(h("p", {}, t("tr_first", { v: String(st.preparation).padStart(3, "0") })), h("p", { class: "small" }, t("tr_first_body")));
     else {
       box.append(h("p", {}, t("tr_progress", { done: r.done, total: r.total })));
       if (r.failed) box.append(h("p", { class: "small" }, t("tr_failed", { n: r.failed })));
@@ -731,7 +731,7 @@ async function reviewView(p, stage) {
 
   async function showBriefing() {
     try {
-      const b = await api.get(`/api/projects/${pid}/template/briefing`);
+      const b = await api.get(`/api/projects/${pid}/preparation/briefing`);
       modal((close) => h("div", {}, h("h2", {}, t("briefing")), h("pre", { class: "briefing" }, b.text),
         h("div", { class: "actions" }, h("button", { onclick: close }, t("close")))));
     } catch (e) { fail(e); }
@@ -767,8 +767,8 @@ async function reviewView(p, stage) {
         h("button", { onclick: close }, t("cancel")))));
   }
 
-  async function makeTemplate() {
-    try { await api.post(`/api/projects/${pid}/template/prepare`); await route(); } catch (e) { fail(e); }
+  async function makeSource() {
+    try { await api.post(`/api/projects/${pid}/preparation/prepare`); await route(); } catch (e) { fail(e); }
   }
 
   async function runScriptor() {
@@ -793,13 +793,13 @@ async function reviewView(p, stage) {
 
   // stage 3: the decisions on third-language passages and names
   let plan = null;
-  if (stage === "template") { try { plan = await api.get(`/api/projects/${pid}/template/plan`); } catch (e) { fail(e); } }
+  if (stage === "preparation") { try { plan = await api.get(`/api/projects/${pid}/preparation/plan`); } catch (e) { fail(e); } }
   let planTimer = null;
   function savePlan() {
     clearTimeout(planTimer);
-    planTimer = setTimeout(() => api.put(`/api/projects/${pid}/template/plan`, plan).catch(fail), 400);
+    planTimer = setTimeout(() => api.put(`/api/projects/${pid}/preparation/plan`, plan).catch(fail), 400);
   }
-  async function flushPlan() { if (planTimer) { clearTimeout(planTimer); planTimer = null; await api.put(`/api/projects/${pid}/template/plan`, plan); } }
+  async function flushPlan() { if (planTimer) { clearTimeout(planTimer); planTimer = null; await api.put(`/api/projects/${pid}/preparation/plan`, plan); } }
   const langName = (code) => { try { return new Intl.DisplayNames([getLang()], { type: "language" }).of(code) || code; } catch (_) { return code; } };
   const langDefault = (lang) => (lang in plan.third.langs ? plan.third.langs[lang] : plan.third.all);
   const wanted = (ps) => (ps.override != null ? ps.override : langDefault(ps.lang));
@@ -807,7 +807,7 @@ async function reviewView(p, stage) {
   async function scanDialog() {
     await flush();
     let est;
-    try { est = await api.post(`/api/projects/${pid}/template/scan/estimate`); } catch (e) { return fail(e); }
+    try { est = await api.post(`/api/projects/${pid}/preparation/scan/estimate`); } catch (e) { return fail(e); }
     modal((close) => h("div", {}, h("h2", {}, t("scan_title")),
       h("p", {}, t("scan_body", { chunks: est.chunks, model: est.model, provider: est.provider, tin: fmt(est.tokens_in), tout: fmt(est.tokens_out) })),
       h("p", { class: "muted" }, est.cost_usd != null ? t("estimate_cost", { cost: est.cost_usd }) : t("estimate_nocost")),
@@ -815,9 +815,9 @@ async function reviewView(p, stage) {
         h("button", { class: "primary", onclick: async () => {
           close();
           try {
-            const job = await api.post(`/api/projects/${pid}/template/scan`);
+            const job = await api.post(`/api/projects/${pid}/preparation/scan`);
             const end = await follow(job, t("job_scan"));
-            plan = await api.get(`/api/projects/${pid}/template/plan`);
+            plan = await api.get(`/api/projects/${pid}/preparation/plan`);
             if (end.status === "done") {
               const fails = end.result.failures || [];
               const q = fails.find((f) => f.reason === "quota");
@@ -834,7 +834,7 @@ async function reviewView(p, stage) {
   async function applyPlan() {
     try {
       await flush(); await flushPlan();
-      const r = await api.post(`/api/projects/${pid}/template/apply`);
+      const r = await api.post(`/api/projects/${pid}/preparation/apply`);
       await reload();
       toast(r.version ? t("applied_plan", { n: r.applied, v: r.version }) : t("nothing_to_hold"));
       if (r.missing) toast(t("applied_missing", { n: r.missing }), true);
@@ -845,7 +845,7 @@ async function reviewView(p, stage) {
     const box = h("div", { class: "prep" });
     if (!plan) return box;
     if (plan.master_moved) box.append(h("div", { class: "item hint" }, t("master_moved"), " ",
-      h("button", { onclick: remakeTemplate }, t("remake_template"))));
+      h("button", { onclick: remakeSource }, t("remake_source"))));
     box.append(h("div", { class: "row" }, h("button", { onclick: scanDialog }, t("scan"))),
       plan.scanned ? h("div", { class: "small muted" }, t("scanned", { at: plan.scanned.at.slice(0, 16).replace("T", " "), model: plan.scanned.model })) : h("div", { class: "small muted" }, t("scan_hint")));
 
@@ -903,7 +903,7 @@ async function reviewView(p, stage) {
     extra.value = plan.extra || "";
     box.append(extra, h("div", { class: "row" }, h("button", { class: "ghost", onclick: async () => {
       await flushPlan();
-      const b = await api.get(`/api/projects/${pid}/template/briefing`);
+      const b = await api.get(`/api/projects/${pid}/preparation/briefing`);
       modal((close) => h("div", {}, h("h2", {}, t("briefing")), h("pre", { class: "briefing" }, b.text),
         h("div", { class: "actions" }, h("button", { onclick: close }, t("close")))));
     } }, t("briefing_show"))));
@@ -912,21 +912,21 @@ async function reviewView(p, stage) {
     return box;
   }
 
-  function remakeTemplate() {
-    modal((close) => h("div", {}, h("h2", {}, t("remake_template")), h("p", {}, t("remake_body")),
+  function remakeSource() {
+    modal((close) => h("div", {}, h("h2", {}, t("remake_source")), h("p", {}, t("remake_body")),
       h("div", { class: "actions" },
-        h("button", { class: "primary", onclick: async () => { close(); await flush(); await makeTemplate(); } }, t("start")),
+        h("button", { class: "primary", onclick: async () => { close(); await flush(); await makeSource(); } }, t("start")),
         h("button", { onclick: close }, t("cancel")))));
   }
 
   // side panel
-  let tab = stage === "template" ? "prep" : "findings";
+  let tab = stage === "preparation" ? "prep" : "findings";
   function showTab(name, focusId) { tab = name; renderTab(focusId); }
   function renderTab(focusId) {
     tabsBar.innerHTML = "";
     const openNotes = notes.filter((n) => n.status === "open").length;
     const tabList = [["findings", t("tab_findings"), findings.length], ["notes", t("tab_notes"), openNotes], ["versions", t("tab_versions"), versions.length]];
-    if (stage === "template") tabList.unshift(["prep", t("tab_prep"), plan ? plan.passages.length : 0]);
+    if (stage === "preparation") tabList.unshift(["prep", t("tab_passages"), plan ? plan.passages.length : 0]);
     for (const [k, label, count] of tabList)
       tabsBar.append(h("button", { class: tab === k ? "on" : "", onclick: () => showTab(k) }, label, h("span", { class: "badge" }, count)));
     tabsBar.append(h("button", { class: "fold", title: t("side_hide"), "aria-label": t("side_hide"), onclick: () => setSide(false) }, "⟩"));
@@ -963,7 +963,7 @@ async function reviewView(p, stage) {
         h("div", { class: "row" }, h("button", { onclick: () => compareView(v.n) }, t("compare")))));
       sideBody.append(h("div", { class: "row", style: "margin-top:12px" }, stage === "master"
         ? h("button", { onclick: runScriptor }, t(readSource ? "read_again" : "run_scriptor_again"))
-        : stage === "template" ? h("button", { onclick: remakeTemplate }, t("remake_template"))
+        : stage === "preparation" ? h("button", { onclick: remakeSource }, t("remake_source"))
         : h("button", { onclick: translateDialog }, t("tr_again"))));
     }
     if (focusId) { const el = document.getElementById(`i-${focusId}`); if (el) { el.scrollIntoView({ block: "center" }); el.classList.add("n-flash"); } }
@@ -998,7 +998,7 @@ function parSpans(text) {
   return out;
 }
 
-// A template paragraph made legible, its marks kept visible.
+// A paragraph of the source text made legible, its marks kept visible.
 function mdHtml(src) {
   let s = src.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   s = s.replace(/&lt;dnt&gt;([\s\S]*?)&lt;\/dnt&gt;/g, '<span class="s-dnt">$1</span>')

@@ -81,10 +81,46 @@ def test_a_daily_quota_is_not_waited_for(monkeypatch):
 
 
 def test_spellings_with_and_without_a_title_become_one_name():
-    from translatio.template import _merge_same_form
+    from translatio.preparation import _merge_same_form
     names = [{"id": "a", "variants": ["Rabban Johanan b. Zakkai"], "form": "Rabban Jochanan ben Sakkai"},
              {"id": "b", "variants": ["R. Johanan b. Zakkai"], "form": "Jochanan ben Sakkai"},
              {"id": "c", "variants": ["Mongols"], "form": "Mongolen"}]
     out = _merge_same_form(names)
     assert [(n["variants"], n["form"]) for n in out] == [
         (["Rabban Johanan b. Zakkai", "R. Johanan b. Zakkai"], "Jochanan ben Sakkai"), (["Mongols"], "Mongolen")]
+
+
+def test_a_project_from_before_the_preparation_stage_is_moved_on(tmp_path):
+    """Stage 3 was called "template" until 2026-12: an old project opens with
+    the present names, its folder, notes and translation run included."""
+    import json
+
+    from translatio.project import Project
+
+    d = tmp_path / "old"
+    (d / "template").mkdir(parents=True)
+    (d / "template" / "v001.md").write_text("Text.", encoding="utf-8")
+    (d / "translation").mkdir()
+    (d / "translation" / "run.json").write_text(json.dumps({"template": 1, "template_sha": "x"}),
+                                                encoding="utf-8")
+    (d / "translation" / "v001.json").write_text(
+        json.dumps({"n": 1, "label": "translation of template v001", "template": 1}), encoding="utf-8")
+    (d / "notes.json").write_text(json.dumps([{"id": "a", "stage": "template"},
+                                              {"id": "b", "stage": "master"}]), encoding="utf-8")
+    stages = {s: {"status": "done", "closed_version": 1}
+              for s in ("intake", "master", "template", "translation", "output")}
+    (d / "project.json").write_text(json.dumps(
+        {"id": "old", "stages": stages, "working": {"template": {"sha": "y"}}}), encoding="utf-8")
+
+    p = Project(d)
+    assert list(p.data["stages"]) == ["intake", "master", "preparation", "translation", "output"]
+    assert p.data["working"] == {"preparation": {"sha": "y"}}
+    assert (d / "preparation" / "v001.md").is_file() and not (d / "template").exists()
+    assert [n["stage"] for n in p.notes()] == ["preparation", "master"]
+    assert json.loads((d / "translation" / "run.json").read_text(encoding="utf-8")) == \
+        {"preparation": 1, "preparation_sha": "x"}
+    v = json.loads((d / "translation" / "v001.json").read_text(encoding="utf-8"))
+    assert v["preparation"] == 1 and v["label"] == "translation of source text v001"
+    # opened again, nothing more happens
+    assert Project(d).data["stages"] == p.data["stages"]
+    assert json.loads((d / "project.json").read_text(encoding="utf-8"))["stages"] == p.data["stages"]

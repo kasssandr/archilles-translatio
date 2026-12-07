@@ -250,7 +250,7 @@ pre.briefing { white-space: pre-wrap; font: 12px/1.5 var(--mono); background: va
 .prep .variant { cursor: pointer; }
 .prep .variant:hover { color: var(--text); text-decoration: underline; }
 
-/* stage 4: the synopsis, the template beside the translation */
+/* stage 4: the synopsis, the source text beside the translation */
 .seg { display: inline-flex; }
 .seg button { border-radius: 0; padding: 2px 9px; font-size: 12px; }
 .seg button:first-child { border-radius: var(--radius) 0 0 var(--radius); }

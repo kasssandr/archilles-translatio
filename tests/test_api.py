@@ -67,12 +67,12 @@ def test_project_from_pdf_to_master_versions(client, env):
     assert lay and all(0 <= x["y"] <= 1 for x in lay)
 
     # closing the stage holds the working copy; reopening marks later stages stale
-    client.post(f"/api/projects/{pid}/stages/master/close", json={"next": "template"})
+    client.post(f"/api/projects/{pid}/stages/master/close", json={"next": "preparation"})
     s = client.get(f"/api/projects/{pid}").json()["stages"]
-    assert s["master"]["status"] == "done" and s["template"]["status"] == "open"
+    assert s["master"]["status"] == "done" and s["preparation"]["status"] == "open"
     client.post(f"/api/projects/{pid}/stages/master/open")
     s = client.get(f"/api/projects/{pid}").json()["stages"]
-    assert s["template"]["status"] == "stale"
+    assert s["preparation"]["status"] == "stale"
 
 
 def test_page_correction_with_guard(client, env, monkeypatch):
@@ -132,19 +132,19 @@ def test_the_interface_is_revalidated_on_every_load(client):
         assert client.get(path).headers["cache-control"] == "no-cache"
 
 
-def test_template_stage_passages_names_and_briefing(client, env, monkeypatch):
+def test_preparation_stage_passages_names_and_briefing(client, env, monkeypatch):
     from translatio import models
     pid = _new_project(client, env)
     wait(client, client.post(f"/api/projects/{pid}/scriptor").json()["id"])
     t = client.get(f"/api/projects/{pid}/text/master").json()
     text = t["text"].replace("old temple", "old temple (templum Domini) of Johanan", 1)
     client.put(f"/api/projects/{pid}/text/master", json={"text": text, "sha": t["sha"]})
-    client.post(f"/api/projects/{pid}/stages/master/close", json={"next": "template"})
+    client.post(f"/api/projects/{pid}/stages/master/close", json={"next": "preparation"})
 
     # the first version: Scriptor's translation profile of the closed master
-    v = client.post(f"/api/projects/{pid}/template/prepare").json()["version"]
+    v = client.post(f"/api/projects/{pid}/preparation/prepare").json()["version"]
     assert v == 1
-    tpl = client.get(f"/api/projects/{pid}/text/template").json()
+    tpl = client.get(f"/api/projects/{pid}/text/preparation").json()
     assert "templum Domini" in tpl["text"] and tpl["versions"][0]["master"] == 2
 
     def fake(provider, conf, model, system, parts, **kw):
@@ -165,41 +165,41 @@ def test_template_stage_passages_names_and_briefing(client, env, monkeypatch):
         return models.Reply(json.dumps(out), 100, 20)
 
     monkeypatch.setattr(models, "complete", fake)
-    est = client.post(f"/api/projects/{pid}/template/scan/estimate").json()
+    est = client.post(f"/api/projects/{pid}/preparation/scan/estimate").json()
     assert est["chunks"] >= 1 and est["tokens_in"] > 0
-    done = wait(client, client.post(f"/api/projects/{pid}/template/scan").json()["id"])
+    done = wait(client, client.post(f"/api/projects/{pid}/preparation/scan").json()["id"])
     assert done["status"] == "done", done.get("error")
     assert done["result"]["passages"] == 1 and done["result"]["names"] == 3
-    plan = client.get(f"/api/projects/{pid}/template/plan").json()
+    plan = client.get(f"/api/projects/{pid}/preparation/plan").json()
     assert plan["label"] == "Übers." and plan["passages"][0]["lang"] == "la"
     assert [(n["variants"], n["form"]) for n in plan["names"]] == [
         (["Johanan", "R. Johanan"], "Jochanan"), (["Mongols"], "Mongolen")]
 
     # apply: protected, translation beside it, briefing with the name
-    r = client.post(f"/api/projects/{pid}/template/apply").json()
+    r = client.post(f"/api/projects/{pid}/preparation/apply").json()
     assert r["version"] and r["applied"] == 1
-    tpl = client.get(f"/api/projects/{pid}/text/template").json()["text"]
+    tpl = client.get(f"/api/projects/{pid}/text/preparation").json()["text"]
     assert "<dnt>templum Domini</dnt> <dnt>[Übers.: Tempel des Herrn]</dnt>" in tpl
-    brief = client.get(f"/api/projects/{pid}/template/briefing").json()["text"]
+    brief = client.get(f"/api/projects/{pid}/preparation/briefing").json()["text"]
     assert "Johanan / R. Johanan -> Jochanan" in brief and "Target language: German" in brief
 
     # Latin off: the passage stays protected, the translation goes; repeatable
     plan["third"]["langs"] = {"la": False}
-    client.put(f"/api/projects/{pid}/template/plan", json=plan)
-    client.post(f"/api/projects/{pid}/template/apply")
-    tpl = client.get(f"/api/projects/{pid}/text/template").json()["text"]
+    client.put(f"/api/projects/{pid}/preparation/plan", json=plan)
+    client.post(f"/api/projects/{pid}/preparation/apply")
+    tpl = client.get(f"/api/projects/{pid}/text/preparation").json()["text"]
     assert "<dnt>templum Domini</dnt>" in tpl and "Tempel des Herrn" not in tpl
     # an exception for this passage brings it back
     plan["passages"][0]["override"] = True
-    client.put(f"/api/projects/{pid}/template/plan", json=plan)
-    client.post(f"/api/projects/{pid}/template/apply")
-    tpl = client.get(f"/api/projects/{pid}/text/template").json()["text"]
+    client.put(f"/api/projects/{pid}/preparation/plan", json=plan)
+    client.post(f"/api/projects/{pid}/preparation/apply")
+    tpl = client.get(f"/api/projects/{pid}/text/preparation").json()["text"]
     assert tpl.count("[Übers.: Tempel des Herrn]") == 1
 
     # closing the stage writes the briefing into the project
-    client.post(f"/api/projects/{pid}/stages/template/close", json={"next": "translation"})
+    client.post(f"/api/projects/{pid}/stages/preparation/close", json={"next": "translation"})
     from translatio import settings
-    assert "Jochanan" in (settings.root() / pid / "template" / "briefing.md").read_text(encoding="utf-8")
+    assert "Jochanan" in (settings.root() / pid / "preparation" / "briefing.md").read_text(encoding="utf-8")
 
 
 def test_info_tells_whether_the_server_runs_old_code(client, monkeypatch):
@@ -209,27 +209,27 @@ def test_info_tells_whether_the_server_runs_old_code(client, monkeypatch):
     assert client.get("/api/info").json()["stale"] is True
 
 
-def _to_template(client, env):
+def _to_preparation(client, env):
     pid = _new_project(client, env)
     wait(client, client.post(f"/api/projects/{pid}/scriptor").json()["id"])
-    client.post(f"/api/projects/{pid}/stages/master/close", json={"next": "template"})
-    client.post(f"/api/projects/{pid}/template/prepare")
-    t = client.get(f"/api/projects/{pid}/text/template").json()
+    client.post(f"/api/projects/{pid}/stages/master/close", json={"next": "preparation"})
+    client.post(f"/api/projects/{pid}/preparation/prepare")
+    t = client.get(f"/api/projects/{pid}/text/preparation").json()
     front = t["text"][:t["text"].index("---\n", 4) + 4]
     body = ("\n[p. 11]\n\n# The temple\n\nThe old temple stood by the harbour.[^1] Its builders came from afar.\n\n"
             "The market lay beside the theatre, as <dnt>Strabo, Geography</dnt> tells.\n\n"
             "The senate met in the basilica.[^2]\n\n[p. 12]\n\nThe aqueduct crossed the river.\n\n"
             "The garden lay beside the aqueduct, see p. 30.\n\n[^1]: On the harbour see Smith.\n\n"
             "[^2]: The basilica was new.\n")
-    client.put(f"/api/projects/{pid}/text/template", json={"text": front + body, "sha": t["sha"]})
-    client.post(f"/api/projects/{pid}/stages/template/close", json={"next": "translation"})
+    client.put(f"/api/projects/{pid}/text/preparation", json={"text": front + body, "sha": t["sha"]})
+    client.post(f"/api/projects/{pid}/stages/preparation/close", json={"next": "translation"})
     return pid
 
 
 def test_translation_run_guards_resume_and_findings(client, env, monkeypatch):
     from translatio import models, translate
-    pid = _to_template(client, env)
-    src = client.get(f"/api/projects/{pid}/text/template").json()["text"]
+    pid = _to_preparation(client, env)
+    src = client.get(f"/api/projects/{pid}/text/preparation").json()["text"]
     _, pars = translate.split(src)
     assert client.get(f"/api/projects/{pid}/translation/status").json()["run"] is None
     est = client.post(f"/api/projects/{pid}/translation/estimate").json()
@@ -269,7 +269,7 @@ def test_translation_run_guards_resume_and_findings(client, env, monkeypatch):
     assert "an invented note" not in text
     assert text.count("DE ") == sum(1 for p in pars if translate._todo(p))
     assert not [f for f in tr["findings"] if f["code"].startswith("tr_")]
-    # a note reference lost by hand is found against the template
+    # a note reference lost by hand is found against the source text
     i = text.index("[^1]")
     r = client.put(f"/api/projects/{pid}/text/translation", json={"text": text[:i] + text[i + 4:], "sha": tr["sha"]}).json()
     assert any(f["code"] == "tr_notes" for f in r["findings"])
@@ -277,7 +277,7 @@ def test_translation_run_guards_resume_and_findings(client, env, monkeypatch):
 
 def test_a_wrong_paragraph_count_halves_the_batch(client, env, monkeypatch):
     from translatio import models, translate
-    pid = _to_template(client, env)
+    pid = _to_preparation(client, env)
     seen = []
 
     def fake(provider, conf, model, system, parts, **kw):
@@ -298,7 +298,7 @@ def test_a_wrong_paragraph_count_halves_the_batch(client, env, monkeypatch):
 
 def _translated(client, env, monkeypatch):
     from translatio import models, translate
-    pid = _to_template(client, env)
+    pid = _to_preparation(client, env)
 
     def fake(provider, conf, model, system, parts, **kw):
         batch = translate.SPLIT.split(parts[-1]["text"])
@@ -375,19 +375,19 @@ def test_paste_puts_the_marks_back(client, env, monkeypatch):
     assert r["text"] == "[^1]: Zum Hafen siehe Smith." and r["issues"] == []
 
 
-def test_a_changed_template_translates_only_what_changed(client, env, monkeypatch):
+def test_a_changed_source_text_translates_only_what_changed(client, env, monkeypatch):
     from translatio import models, translate
     pid = _translated(client, env, monkeypatch)
     # an edit by hand in the translation survives
     tr = client.get(f"/api/projects/{pid}/text/translation").json()
     edited = tr["text"].replace("DE The aqueduct crossed the river.", "Der Aquädukt überquerte den Fluss.")
     client.put(f"/api/projects/{pid}/text/translation", json={"text": edited, "sha": tr["sha"]})
-    # the template changes in one paragraph
-    client.post(f"/api/projects/{pid}/stages/template/open")
-    t = client.get(f"/api/projects/{pid}/text/template").json()
-    client.put(f"/api/projects/{pid}/text/template",
+    # the source text changes in one paragraph
+    client.post(f"/api/projects/{pid}/stages/preparation/open")
+    t = client.get(f"/api/projects/{pid}/text/preparation").json()
+    client.put(f"/api/projects/{pid}/text/preparation",
                json={"text": t["text"].replace("The senate met in the basilica.", "The senate met in the curia."), "sha": t["sha"]})
-    client.post(f"/api/projects/{pid}/stages/template/close", json={"next": "translation"})
+    client.post(f"/api/projects/{pid}/stages/preparation/close", json={"next": "translation"})
     st = client.get(f"/api/projects/{pid}/translation/status").json()["run"]
     assert st["outdated"] and st["changed"] == 1
     assert client.post(f"/api/projects/{pid}/translation/estimate").json()["paragraphs"] == 1
@@ -430,9 +430,9 @@ def test_an_epub_goes_the_same_way_without_page_images(client, env, monkeypatch)
     assert client.get(f"/api/projects/{pid}/layout").json() == []
     assert client.post(f"/api/projects/{pid}/correction/estimate", json={"scope": "all"}).status_code == 400
 
-    client.post(f"/api/projects/{pid}/stages/master/close", json={"next": "template"})
-    client.post(f"/api/projects/{pid}/template/prepare")
-    client.post(f"/api/projects/{pid}/stages/template/close", json={"next": "translation"})
+    client.post(f"/api/projects/{pid}/stages/master/close", json={"next": "preparation"})
+    client.post(f"/api/projects/{pid}/preparation/prepare")
+    client.post(f"/api/projects/{pid}/stages/preparation/close", json={"next": "translation"})
 
     def fake(provider, conf, model, system, parts, **kw):
         batch = translate.SPLIT.split(parts[-1]["text"])
