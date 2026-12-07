@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from translatio import __version__, anchors, calibre, checks, correction, diffing, jobs, output, pages, pipeline, preparation, readers, settings, translate
+from translatio import __version__, anchors, archillator, calibre, checks, correction, diffing, jobs, output, pages, pipeline, preparation, readers, settings, translate
 from translatio.project import STAGES, VERSIONED, Project, ProjectError
 
 WEB = Path(__file__).parent / "web"
@@ -64,6 +64,15 @@ async def _local_only(request: Request, call_next):
 async def _project_error(_req: Request, exc: ProjectError):
     from fastapi.responses import JSONResponse
     return JSONResponse({"detail": str(exc)}, status_code=409)
+
+
+def _disposition(kind: str, name: str) -> str:
+    """A file name every browser takes: UTF-8 where it can, a plain ASCII form
+    beside it for one that cannot (WebKit)."""
+    import unicodedata
+    from urllib.parse import quote
+    plain = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().replace('"', "")
+    return f"{kind}; filename=\"{plain or 'file'}\"; filename*=UTF-8''{quote(name)}"
 
 
 def _project(pid: str) -> Project:
@@ -472,6 +481,21 @@ def preparation_briefing(pid: str):
     return {"text": preparation.briefing(_project(pid))}
 
 
+@app.get("/api/projects/{pid}/preparation/export")
+def preparation_export(pid: str, file: str = "source"):
+    """The source text or its briefing as a file, for the Archillator."""
+    from fastapi.responses import Response
+    if file not in ("source", "briefing"):
+        raise HTTPException(400, "file is source or briefing")
+    try:
+        ex = archillator.export(_project(pid))
+    except ProjectError as e:
+        raise HTTPException(400, str(e))
+    name = ex[f"{file}_name"]
+    return Response(ex[file], media_type="text/markdown; charset=utf-8" if file == "source" else "text/plain; charset=utf-8",
+                    headers={"Content-Disposition": _disposition("attachment", name)})
+
+
 # ----- stage 4: the translation ---------------------------------------------
 
 @app.get("/api/projects/{pid}/translation/status")
@@ -545,6 +569,20 @@ def translation_paste(pid: str, i: int, body: Paste):
         raise HTTPException(400, str(e))
 
 
+class Imported(BaseModel):
+    name: str = ""
+    text: str
+
+
+@app.post("/api/projects/{pid}/translation/import")
+def translation_import(pid: str, body: Imported):
+    """A translation made in the Archillator from this source text."""
+    try:
+        return archillator.take(_project(pid), body.text, body.name)
+    except ProjectError as e:
+        raise HTTPException(400, str(e))
+
+
 class Assemble(BaseModel):
     fill_with_source: bool = False
 
@@ -608,12 +646,10 @@ def output_run(pid: str, body: OutputRun):
 @app.get("/api/projects/{pid}/output/file")
 def output_file(pid: str, name: str):
     """A file the output made, by its name: only those it recorded."""
-    from urllib.parse import quote
     entry = next((m for m in output.made(_project(pid)) if m["name"] == name), None)
     if not entry or not Path(entry["path"]).is_file():
         raise HTTPException(404, "no such file")
-    return FileResponse(entry["path"], headers={
-        "Content-Disposition": f"inline; filename*=UTF-8''{quote(name)}"})
+    return FileResponse(entry["path"], headers={"Content-Disposition": _disposition("inline", name)})
 
 
 @app.post("/api/projects/{pid}/output/reveal")

@@ -510,3 +510,50 @@ def test_the_output_names_the_versions_where_the_text_is_enriched(client, env, m
     s = client.put(f"/api/projects/{pid}/output/order?lang=en", json={"settings": ["reference", "reflow"]}).json()
     assert [i["name"] for i in s["plan"] if i["kind"] == "pdf"] == [
         "Sample Article (reading version, reflow).pdf", "Sample Article (study version, reflow).pdf"]
+
+
+def test_a_translation_from_the_archillator_comes_back_checked(client, env):
+    from translatio import output, settings, translate
+    from translatio.project import Project
+    pid = _to_preparation(client, env)
+    src = client.get(f"/api/projects/{pid}/text/preparation").json()["text"]
+    front, pars = translate.split(src)
+
+    # out: the source text and its briefing, named as Scriptor names the pair
+    r = client.get(f"/api/projects/{pid}/preparation/export", params={"file": "source"})
+    assert r.status_code == 200 and r.text == src
+    assert "filename*=UTF-8''Sample%20Article.translate.md" in r.headers["content-disposition"]
+    b = client.get(f"/api/projects/{pid}/preparation/export", params={"file": "briefing"})
+    assert ".translate.briefing.txt" in b.headers["content-disposition"] and "Target language: German" in b.text
+
+    def de(p):
+        if not translate._todo(p):
+            return p
+        p = p.replace("<dnt>", "").replace("</dnt>", "")      # the Archillator takes the tags out
+        return p.replace(": ", ": DE ", 1) if p.startswith("[^") else "DE " + p
+    header = front.replace("---\n", '---\nlanguage: de\ntranslated_with: "Archillator, gemini-3.8-flash"\n', 1)
+    made = header + "\n" + "\n\n".join(de(p) for p in pars) + "\n"
+
+    def take(text):
+        return client.post(f"/api/projects/{pid}/translation/import", json={"name": "Sample_de.md", "text": text})
+
+    # back in: only a complete translation of this source text
+    r = take(header + "\n" + "\n\n".join(de(p) for p in pars[:-1]) + "\n")
+    assert r.status_code == 400 and "paragraphs" in r.json()["detail"]
+    r = take(made.replace("DE The aqueduct crossed the river.",
+                          "[ERROR: overloaded]\n\nOriginal:\nThe aqueduct crossed the river."))
+    assert r.status_code == 400 and "[ERROR" in r.json()["detail"]
+    r = take(made.replace("[p. 12]", "[p. 13]"))
+    assert r.status_code == 400 and "another" in r.json()["detail"]
+
+    # taken, and checked as a run of stage 4 is: a protected passage translated is found
+    r = take(made.replace("Strabo, Geography", "Strabon, Geographie"))
+    assert r.status_code == 200, r.text
+    assert r.json()["version"] == 1 and r.json()["issues"] == 1
+    tr = client.get(f"/api/projects/{pid}/text/translation").json()
+    assert tr["versions"][-1]["author"] == "archillator"
+    assert [f["code"] for f in tr["findings"] if f["code"].startswith("tr_")] == ["tr_dnt"]
+    assert tr["text"].startswith(front) and "DE The aqueduct" in tr["text"]
+    # the colophon names the tool and the model the Archillator wrote
+    head = output.prepared(Project(settings.root() / pid), tr["text"], "T").split("\n---\n")[0]
+    assert 'translated_with: "Archillator, gemini-3.8-flash"' in head

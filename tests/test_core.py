@@ -171,3 +171,14 @@ def test_the_output_says_where_the_original_appeared_and_that_it_is_translated(e
     assert 'translated_with: "Translatio, m-1, m-2"' in head
     p.update_meta({"target_lang": "en"})
     assert "translated_with" not in output.prepared(p, "---\ntitle: T\n---\n\nX\n", "T")
+
+
+def test_a_protected_passage_is_checked_by_its_words_not_its_tags():
+    from translatio import translate
+    src = "As <dnt>Strabo, Geography</dnt> tells.[^1]"
+    assert translate.issues(src, "Wie <dnt>Strabo, Geography</dnt> berichtet.[^1]") == []
+    assert translate.issues(src, "Wie Strabo,\nGeography berichtet.[^1]") == []      # tags taken out
+    found = translate.issues(src, "Wie <dnt>Strabon, Geographie</dnt> berichtet.[^1]")
+    assert found == [{"code": "tr_dnt", "params": {"passages": "Strabo, Geography"}}]
+    assert translate.issues(src, "Wie ÜStrabo, Geography berichtet.[^1]")[0]["code"] == "tr_dnt"  # not inside a word
+    assert "Keep <dnt> and </dnt>" in translate.RULES

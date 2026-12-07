@@ -266,6 +266,15 @@ def test_translation_stage(server, client, env, engine, monkeypatch):
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.add_init_script("localStorage.setItem('translatio.lang','en')")
         page.goto(f"{server}/#/p/{pid}/translation")
+        # the way through the Archillator: the source text and its briefing to download
+        page.get_by_role("button", name="Translate in the Archillator…").click()
+        links = page.locator(".archillator a[download]")
+        links.first.wait_for()
+        assert links.count() == 2
+        with page.expect_download() as dl:
+            links.nth(1).click()
+        assert dl.value.suggested_filename.endswith(".translate.briefing.txt")
+        page.get_by_role("button", name="Close").click()
         page.get_by_role("button", name="Start the translation …").click()
         page.get_by_role("button", name="Start", exact=True).click()
         page.wait_for_selector(".cm-content")

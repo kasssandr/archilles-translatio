@@ -817,8 +817,46 @@ async function reviewView(p, stage) {
     box.append(h("div", { class: "row" },
       h("button", { class: "primary", onclick: translateDialog }, r && !r.outdated ? t("tr_continue") : t("tr_start")),
       r && r.done < r.total && !r.outdated ? h("button", { onclick: () => assemble(true) }, t("tr_fill")) : null,
+      h("button", { onclick: archillatorDialog }, t("arch_button")),
       h("button", { class: "ghost", onclick: showBriefing }, t("briefing_show"))));
     return box;
+  }
+
+  // the way through the Archillator: the source text and its briefing out,
+  // the translation back in, checked as a run of stage 4 is
+  async function archillatorDialog() {
+    let st;
+    try { st = await api.get(`/api/projects/${pid}/translation/status`); } catch (e) { return fail(e); }
+    if (!st.ready) return toast(t("tr_no_source"), true);
+    const url = `/api/projects/${pid}/preparation/export?file=`;
+    modal((close) => h("div", { class: "archillator" }, h("h2", {}, t("arch_title")),
+      h("p", {}, t("arch_body")),
+      h("p", {}, t("arch_step1", { v: String(st.preparation).padStart(3, "0") })),
+      h("p", { class: "row" }, h("a", { href: url + "source", download: true }, `↓ ${t("arch_source")}`),
+        h("a", { href: url + "briefing", download: true }, `↓ ${t("arch_briefing")}`)),
+      h("p", {}, t("arch_step2")),
+      h("p", {}, h("a", { href: "https://archilles.org/archillator/", target: "_blank", rel: "noopener" }, `${t("arch_open")} ↗`)),
+      h("p", {}, t("arch_step3")),
+      h("div", { class: "actions" },
+        h("button", { class: "primary", onclick: () => { close(); importArchillator(); } }, t("arch_load")),
+        h("button", { onclick: close }, t("close")))));
+  }
+
+  function importArchillator() {
+    const input = h("input", { type: "file", accept: ".md,.txt,text/markdown", style: "display:none" });
+    input.addEventListener("change", async () => {
+      const f = input.files[0];
+      input.remove();
+      if (!f) return;
+      try {
+        if (data.versions.length) await flush();
+        const r = await api.post(`/api/projects/${pid}/translation/import`, { name: f.name, text: await f.text() });
+        toast(t("arch_loaded", { v: r.version, n: r.issues }));
+        await route();
+      } catch (e) { fail(e); }
+    });
+    document.body.append(input);
+    input.click();
   }
 
   async function showBriefing() {
@@ -998,7 +1036,7 @@ async function reviewView(p, stage) {
       const b = await api.get(`/api/projects/${pid}/preparation/briefing`);
       modal((close) => h("div", {}, h("h2", {}, t("briefing")), h("pre", { class: "briefing" }, b.text),
         h("div", { class: "actions" }, h("button", { onclick: close }, t("close")))));
-    } }, t("briefing_show"))));
+    } }, t("briefing_show")), h("button", { class: "ghost", onclick: async () => { await flushPlan(); archillatorDialog(); } }, t("arch_button"))));
 
     box.append(h("div", { class: "apply-bar" }, h("button", { class: "primary", onclick: applyPlan }, t("apply_plan"))));
     return box;
@@ -1056,7 +1094,7 @@ async function reviewView(p, stage) {
       sideBody.append(h("div", { class: "row", style: "margin-top:12px" }, stage === "master"
         ? h("button", { onclick: runScriptor }, t(readSource ? "read_again" : "run_scriptor_again"))
         : stage === "preparation" ? h("button", { onclick: remakeSource }, t("remake_source"))
-        : h("button", { onclick: translateDialog }, t("tr_again"))));
+        : [h("button", { onclick: translateDialog }, t("tr_again")), h("button", { onclick: archillatorDialog }, t("arch_button"))]));
     }
     if (focusId) { const el = document.getElementById(`i-${focusId}`); if (el) { el.scrollIntoView({ block: "center" }); el.classList.add("n-flash"); } }
   }
