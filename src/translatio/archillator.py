@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import re
 
-from translatio import output, preparation, translate
+from translatio import preparation, production, translate
 from translatio.project import Project, ProjectError
 
 TOOL = "Archillator"
@@ -24,16 +24,16 @@ _FAILED = re.compile(r"^\[(?:ERROR|CONTENT FILTER)\b", re.M)
 
 
 def _base(p: Project) -> str:
-    surname = output._surname(p.data.get("author") or "")
-    title = output._safe(p.data.get("title") or p.id)
+    surname = production._surname(p.data.get("author") or "")
+    title = production._safe(p.data.get("title") or p.id)
     return f"{surname} - {title}" if surname else title
 
 
 def export(p: Project) -> dict[str, str]:
     """The source text and its briefing as files for the Archillator."""
-    text, n = translate._source(p)
+    text, n = translate._source_text(p)
     base = _base(p) + ".translate"
-    return {"source_name": f"{base}.md", "source": text, "version": n,
+    return {"source_text_name": f"{base}.md", "source_text": text, "version": n,
             "briefing_name": f"{base}.briefing.txt", "briefing": preparation.briefing(p)}
 
 
@@ -54,7 +54,7 @@ def take(p: Project, text: str, name: str = "") -> dict:
     text = text.replace("\r\n", "\n")
     run_ = translate.current_run(p)
     segs = run_["segments"]
-    fields, _ = output._fields(text)
+    fields, _ = production._fields(text)
     _, pars = translate.split(text)
     if len(pars) != len(segs):
         failed = len(_FAILED.findall(text))
@@ -72,7 +72,7 @@ def take(p: Project, text: str, name: str = "") -> dict:
         out, notes = translate.clean(seg["src"], par)
         seg.update(out=out, status="done", issues=translate.issues(seg["src"], out), cleaned=notes)
         seg.pop("error", None)
-    used = _models(output._value(fields, "translated_with"))
+    used = _models(production._value(fields, "translated_with"))
     run_.update(tool=TOOL, model=used or None, stopped=None, imported=name or True)
     translate._save_run(p, run_)
     p.log("translation_imported", tool=TOOL, file=name, model=used)

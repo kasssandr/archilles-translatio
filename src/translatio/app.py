@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from translatio import __version__, anchors, archillator, calibre, checks, correction, diffing, jobs, output, pages, pipeline, preparation, readers, settings, translate
+from translatio import __version__, anchors, archillator, calibre, checks, correction, diffing, jobs, pages, pipeline, preparation, production, readers, settings, translate
 from translatio.project import STAGES, VERSIONED, Project, ProjectError
 
 WEB = Path(__file__).parent / "web"
@@ -152,7 +152,7 @@ def get_calibre(pid: str):
     titles its file name fits."""
     p = _project(pid)
     library = settings.calibre_library()
-    current = p.data["source"].get("calibre_id")
+    current = p.data["original"].get("calibre_id")
     out = {"configured": library is not None, "id": current, "book": None, "candidates": []}
     if library is None:
         return out
@@ -160,7 +160,7 @@ def get_calibre(pid: str):
         if current is not None:
             out["book"] = calibre.book(library, current)
         else:
-            out["candidates"] = calibre.candidates(library, p.data["source"]["file"])
+            out["candidates"] = calibre.candidates(library, p.data["original"]["file"])
     except (OSError, sqlite3.Error):
         pass
     return out
@@ -338,15 +338,15 @@ def delete_note(pid: str, nid: str):
 @app.get("/api/projects/{pid}/pages")
 def get_pages(pid: str):
     p = _project(pid)
-    return pages.info(p.source_path, pipeline.sidecar(p))
+    return pages.info(p.original_path, pipeline.sidecar(p))
 
 
 @app.get("/api/projects/{pid}/pages/{pos}.png")
 def get_page(pid: str, pos: int, w: int = 900):
     p = _project(pid)
-    if not pages.has_pages(p.source_path):
+    if not pages.has_pages(p.original_path):
         raise HTTPException(404, "the source has no page images")
-    return FileResponse(pages.render(p.source_path, pos, w, pid), media_type="image/png",
+    return FileResponse(pages.render(p.original_path, pos, w, pid), media_type="image/png",
                         headers={"Cache-Control": "max-age=3600"})
 
 
@@ -354,9 +354,9 @@ def get_page(pid: str, pos: int, w: int = 900):
 def get_layout(pid: str, stage: str = "master"):
     p = _project(pid)
     text = p.working_text(_versioned(stage))
-    if not text or not pages.has_pages(p.source_path):
+    if not text or not pages.has_pages(p.original_path):
         return []
-    return pages.layout(p.source_path, text, pipeline.sidecar(p),
+    return pages.layout(p.original_path, text, pipeline.sidecar(p),
                         stage + ":" + p.data["working"].get(stage, {}).get("sha", ""))
 
 
@@ -378,7 +378,7 @@ class Pages(BaseModel):
 
 
 def _correction_pages(p: Project, body: Pages) -> list[str]:
-    if not pages.has_pages(p.source_path):
+    if not pages.has_pages(p.original_path):
         raise HTTPException(400, "the source has no page images to correct against")
     text = p.working_text("master")
     labels = correction.page_labels(text)
@@ -482,17 +482,17 @@ def preparation_briefing(pid: str):
 
 
 @app.get("/api/projects/{pid}/preparation/export")
-def preparation_export(pid: str, file: str = "source"):
+def preparation_export(pid: str, file: str = "source_text"):
     """The source text or its briefing as a file, for the Archillator."""
     from fastapi.responses import Response
-    if file not in ("source", "briefing"):
-        raise HTTPException(400, "file is source or briefing")
+    if file not in ("source_text", "briefing"):
+        raise HTTPException(400, "file is source_text or briefing")
     try:
         ex = archillator.export(_project(pid))
     except ProjectError as e:
         raise HTTPException(400, str(e))
     name = ex[f"{file}_name"]
-    return Response(ex[file], media_type="text/markdown; charset=utf-8" if file == "source" else "text/plain; charset=utf-8",
+    return Response(ex[file], media_type="text/markdown; charset=utf-8" if file == "source_text" else "text/plain; charset=utf-8",
                     headers={"Content-Disposition": _disposition("attachment", name)})
 
 
@@ -515,7 +515,7 @@ def translation_estimate(pid: str):
 def translation_run(pid: str):
     p = _project(pid)
     try:
-        translate._source(p)
+        translate._source_text(p)
         job = jobs.start("translation", pid, lambda j: translate.run(p, j))
     except ProjectError as e:
         raise HTTPException(400, str(e))
@@ -595,47 +595,47 @@ def translation_assemble(pid: str, body: Assemble):
         raise HTTPException(400, str(e))
 
 
-# ----- stage 5: the output -------------------------------------------------
+# ----- stage 5: production -------------------------------------------------
 
-def _output_state(p: Project, lang: str) -> dict:
+def _production_state(p: Project, lang: str) -> dict:
     """The order, what it makes, and what was made, each file with whether it
     is still there and still the translation's present version."""
     try:
-        version, text = output.translation(p)
+        version, text = production.translation(p)
     except ProjectError as e:
         return {"ready": False, "reason": str(e)}
-    o = output.order(p)
+    o = production.order(p)
     made = [{**m, "exists": Path(m["path"]).is_file(), "current": m["version"] == version}
-            for m in output.made(p)]
-    return {"ready": True, "version": version, "enrichments": output.enrichments(text),
-            "source_is_pdf": output.source_is_pdf(p), "order": o, "plan": output.plan(p, o, lang),
+            for m in production.made(p)]
+    return {"ready": True, "version": version, "enrichments": production.enrichments(text),
+            "original_is_pdf": production.original_is_pdf(p), "order": o, "plan": production.plan(p, o, lang),
             "made": made, "folder": str(settings.output_dir())}
 
 
-@app.get("/api/projects/{pid}/output")
-def output_get(pid: str, lang: str = "en"):
-    return _output_state(_project(pid), lang)
+@app.get("/api/projects/{pid}/production")
+def production_get(pid: str, lang: str = "en"):
+    return _production_state(_project(pid), lang)
 
 
-@app.put("/api/projects/{pid}/output/order")
-def output_order(pid: str, body: dict, lang: str = "en"):
+@app.put("/api/projects/{pid}/production/order")
+def production_order(pid: str, body: dict, lang: str = "en"):
     p = _project(pid)
-    output.save_order(p, body)
-    return _output_state(p, lang)
+    production.save_order(p, body)
+    return _production_state(p, lang)
 
 
-class OutputRun(BaseModel):
+class ProductionRun(BaseModel):
     lang: str = "en"
 
 
-@app.post("/api/projects/{pid}/output/run")
-def output_run(pid: str, body: OutputRun):
+@app.post("/api/projects/{pid}/production/run")
+def production_run(pid: str, body: ProductionRun):
     p = _project(pid)
     try:
-        output.translation(p)
-        if not output.plan(p, output.order(p), body.lang):
+        production.translation(p)
+        if not production.plan(p, production.order(p), body.lang):
             raise ProjectError("the order makes no file")
-        job = jobs.start("output", pid, lambda j: output.run(p, j, body.lang))
+        job = jobs.start("production", pid, lambda j: production.run(p, j, body.lang))
     except ProjectError as e:
         raise HTTPException(400, str(e))
     except RuntimeError as e:
@@ -643,19 +643,19 @@ def output_run(pid: str, body: OutputRun):
     return job.public()
 
 
-@app.get("/api/projects/{pid}/output/file")
-def output_file(pid: str, name: str):
-    """A file the output made, by its name: only those it recorded."""
-    entry = next((m for m in output.made(_project(pid)) if m["name"] == name), None)
+@app.get("/api/projects/{pid}/production/file")
+def production_file(pid: str, name: str):
+    """A file production made, by its name: only those it recorded."""
+    entry = next((m for m in production.made(_project(pid)) if m["name"] == name), None)
     if not entry or not Path(entry["path"]).is_file():
         raise HTTPException(404, "no such file")
     return FileResponse(entry["path"], headers={"Content-Disposition": _disposition("inline", name)})
 
 
-@app.post("/api/projects/{pid}/output/reveal")
-def output_reveal(pid: str):
+@app.post("/api/projects/{pid}/production/reveal")
+def production_reveal(pid: str):
     _project(pid)
-    output.reveal(settings.output_dir())
+    production.reveal(settings.output_dir())
     return {"folder": str(settings.output_dir())}
 
 

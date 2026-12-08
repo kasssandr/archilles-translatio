@@ -65,7 +65,7 @@ out afterwards, once the protected passages have been checked.
 
 # ----- the paragraphs ---------------------------------------------------------
 
-def _source(project: Project) -> tuple[str, int]:
+def _source_text(project: Project) -> tuple[str, int]:
     st = project.stage(preparation.STAGE)
     n = st.get("closed_version") or project.latest(preparation.STAGE)
     if n is None:
@@ -108,7 +108,7 @@ def _new_run(project: Project, prev: dict | None = None) -> dict:
     source text, every paragraph whose source is unchanged keeps its
     translation, as it stands in the working copy (with the person's edits),
     and only what changed is sent again."""
-    text, n = _source(project)
+    text, n = _source_text(project)
     front, pars = split(text)
     carry: dict[str, list[str]] = {}
     if prev:
@@ -136,7 +136,7 @@ def current_run(project: Project) -> dict:
     """The run to go on with: the saved one while its source text stands,
     otherwise a new one that carries over what did not change."""
     run_ = load_run(project)
-    if run_ and run_["preparation_sha"] == sha(_source(project)[0]):
+    if run_ and run_["preparation_sha"] == sha(_source_text(project)[0]):
         return run_
     return _new_run(project, run_)
 
@@ -144,7 +144,7 @@ def current_run(project: Project) -> dict:
 def status(project: Project) -> dict:
     run = load_run(project)
     try:
-        text, n = _source(project)
+        text, n = _source_text(project)
     except ProjectError:
         return {"run": None, "ready": False}
     if not run:
@@ -387,7 +387,7 @@ def findings(project: Project, text: str) -> list[dict]:
     return out
 
 
-# ----- one paragraph: the synopsis, a new translation, a version from outside ---
+# ----- one paragraph: the parallel view, a new translation, a version from outside
 
 MARK = re.compile(r"\[\^\d+\](?!:)|\[p\. [^\]\n]+\](?:\{#[^}\n]*\})?")
 DEF_PREFIX = re.compile(r"^\s*(\[\^\d+\]:)\s*")
@@ -406,12 +406,12 @@ def plain(src: str) -> str:
 
 
 def paragraphs(project: Project) -> dict:
-    """The source side of the synopsis: the source text's paragraphs as the
+    """The source side of the parallel view: the source text's paragraphs as the
     translation run took them, one to one with the translation's."""
     run_ = load_run(project)
     if not run_:
         return {"paragraphs": [], "outdated": False}
-    outdated = run_["preparation_sha"] != sha(_source(project)[0])
+    outdated = run_["preparation_sha"] != sha(_source_text(project)[0])
     return {"outdated": outdated,
             "paragraphs": [{"src": x["src"], "plain": plain(x["src"]), "status": x["status"],
                             "marks_only": x["status"] == "kept"} for x in run_["segments"]]}

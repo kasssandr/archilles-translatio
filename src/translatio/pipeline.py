@@ -16,14 +16,14 @@ def take_metadata(project: Project) -> None:
     """Title, author and language from a new EPUB, DOCX or Markdown file,
     where the person has not given them. A PDF's come from the intake."""
     try:
-        if readers.kind(project.source_path) == "pdf":
+        if readers.kind(project.original_path) == "pdf":
             return
-        _, info = readers.read(project.source_path, {})
+        _, info = readers.read(project.original_path, {})
     except readers.ReadError:
         return                                   # the master stage says why
     d = project.data
     update = {}
-    if info.get("title") and d["title"] == project.source_path.stem:
+    if info.get("title") and d["title"] == project.original_path.stem:
         update["title"] = info["title"]
     if info.get("author") and not d["author"]:
         update["author"] = info["author"]
@@ -36,13 +36,13 @@ def take_metadata(project: Project) -> None:
 def first_run(project: Project, job: Job) -> dict:
     """The master's first version: Scriptor for a PDF, the reader for any
     other source."""
-    if readers.kind(project.source_path) == "pdf":
+    if readers.kind(project.original_path) == "pdf":
         return scriptor_run(project, job)
-    job.emit("read", line=f"read {project.source_path.name}")
+    job.emit("read", line=f"read {project.original_path.name}")
     meta = {k: project.data.get(k) for k in ("title", "author")}
     meta["language"] = project.data.get("source_lang")
     try:
-        text, info = readers.read(project.source_path, meta)
+        text, info = readers.read(project.original_path, meta)
     except readers.ReadError as e:
         raise RuntimeError(str(e)) from e
     job.emit("read", line=f"{info['format']}: {text.count(chr(10) * 2)} paragraphs, {info['notes']} notes, "
@@ -63,8 +63,8 @@ def scriptor_run(project: Project, job: Job) -> dict:
     run = runs / f"run-{n:03d}"
     run.mkdir()
     out = run / "master.md"
-    cmd = [sys.executable, "-m", "scriptor", "all", str(project.source_path), "--out", str(out)]
-    job.emit("scriptor", line=" ".join(["scriptor", "all", project.source_path.name]))
+    cmd = [sys.executable, "-m", "scriptor", "all", str(project.original_path), "--out", str(out)]
+    job.emit("scriptor", line=" ".join(["scriptor", "all", project.original_path.name]))
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                             encoding="utf-8", errors="replace", cwd=run)
     log = []

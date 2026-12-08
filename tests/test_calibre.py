@@ -45,7 +45,7 @@ def _upload(client, env, filename):
 
 def test_one_title_by_name_and_format_is_taken_with_its_metadata(client, env, library):
     p = _upload(client, env, "Kingship in the Frankish - Ann Author.pdf")
-    assert p["source"]["calibre_id"] == 7                 # the EPUB of 9 has the name, not the format
+    assert p["original"]["calibre_id"] == 7                 # the EPUB of 9 has the name, not the format
     assert p["title"] == "Kingship in the Frankish Realm"
     assert p["author"] == "Ann Author & Bea Second"
     cal = client.get(f"/api/projects/{p['id']}/calibre").json()
@@ -54,11 +54,11 @@ def test_one_title_by_name_and_format_is_taken_with_its_metadata(client, env, li
 
 def test_several_titles_are_offered_and_one_is_chosen(client, env, library):
     p = _upload(client, env, "Twin - Ann Author.pdf")
-    assert "calibre_id" not in p["source"]
+    assert "calibre_id" not in p["original"]
     cal = client.get(f"/api/projects/{p['id']}/calibre").json()
     assert [b["id"] for b in cal["candidates"]] == [8, 9]
     chosen = client.put(f"/api/projects/{p['id']}/calibre", json={"id": 9}).json()
-    assert chosen["source"]["calibre_id"] == 9
+    assert chosen["original"]["calibre_id"] == 9
     assert chosen["title"] == "Twin - Ann Author"         # a choice later does not rename
 
 
@@ -66,13 +66,13 @@ def test_none_found_an_id_by_hand_is_checked_and_can_be_removed(client, env, lib
     p = _upload(client, env, "Something else.pdf")
     assert client.get(f"/api/projects/{p['id']}/calibre").json()["candidates"] == []
     assert client.put(f"/api/projects/{p['id']}/calibre", json={"id": 99}).status_code == 404
-    assert client.put(f"/api/projects/{p['id']}/calibre", json={"id": 8}).json()["source"]["calibre_id"] == 8
-    assert "calibre_id" not in client.put(f"/api/projects/{p['id']}/calibre", json={"id": None}).json()["source"]
+    assert client.put(f"/api/projects/{p['id']}/calibre", json={"id": 8}).json()["original"]["calibre_id"] == 8
+    assert "calibre_id" not in client.put(f"/api/projects/{p['id']}/calibre", json={"id": None}).json()["original"]
 
 
 def test_without_a_library_calibre_stays_out(client, env):
     p = _upload(client, env, "Kingship in the Frankish - Ann Author.pdf")
-    assert "calibre_id" not in p["source"]
+    assert "calibre_id" not in p["original"]
     assert client.get(f"/api/projects/{p['id']}/calibre").json()["configured"] is False
 
 

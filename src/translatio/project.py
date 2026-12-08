@@ -2,8 +2,8 @@
 
 Everything lives as readable files in the project's folder::
 
-    project.json      metadata, source, languages, state of each stage
-    source/           the copy of the original
+    project.json      metadata, original, languages, state of each stage
+    original/         the copy of the original
     master/           v001.md + v001.json …, current.md (working copy), pagination.json
     preparation/      the source text, versioned the same way; plan.json, briefing.md
     translation/      the translation, versioned the same way; run.json
@@ -28,12 +28,14 @@ from pathlib import Path
 
 from translatio import anchors
 
-STAGES = ("intake", "master", "preparation", "translation", "output")
+STAGES = ("intake", "master", "preparation", "translation", "production")
 VERSIONED = ("master", "preparation", "translation")
 
-# Stage 3 was called "template" until 2026-12. A project from then is moved
-# on to the present names when it is opened (``Project._rename_stages``).
-RENAMED = {"template": "preparation"}
+# Stage 3 was called "template" and stage 5 "output" until 2026-12. A project
+# from then is moved on to the present names when it is opened
+# (``Project._rename_stages``), and so is its original, kept as "source" then
+# (``Project._rename_original``).
+RENAMED = {"template": "preparation", "output": "production"}
 
 _locks: dict[str, threading.RLock] = {}
 
@@ -63,6 +65,8 @@ class Project:
         self.data = json.loads((self.dir / "project.json").read_text(encoding="utf-8"))
         if any(old in self.data.get("stages", {}) for old in RENAMED):
             self._rename_stages()
+        if "source" in self.data and "original" not in self.data:
+            self._rename_original()
 
     # ----- creation and listing -------------------------------------------
 
@@ -74,8 +78,8 @@ class Project:
         folder, i = root / base, 2
         while folder.exists():
             folder, i = root / f"{base}-{i}", i + 1
-        (folder / "source").mkdir(parents=True)
-        (folder / "source" / Path(filename).name).write_bytes(content)
+        (folder / "original").mkdir(parents=True)
+        (folder / "original" / Path(filename).name).write_bytes(content)
         data = {
             "id": folder.name,
             "title": stem,
@@ -86,7 +90,7 @@ class Project:
             "published_in": "",
             "source_lang": "",
             "target_lang": "",
-            "source": {"file": Path(filename).name, "ref": origin or f"file:{filename}"},
+            "original": {"file": Path(filename).name, "ref": origin or f"file:{filename}"},
             "created": now(),
             "stages": {s: {"status": "todo", "closed_version": None} for s in STAGES},
             "working": {},
@@ -95,7 +99,7 @@ class Project:
         data.update({k: v for k, v in (meta or {}).items() if k in data and k not in ("id", "stages")})
         (folder / "project.json").write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
         p = cls(folder)
-        p.log("created", source=data["source"])
+        p.log("created", original=data["original"])
         return p
 
     @staticmethod
@@ -127,8 +131,11 @@ class Project:
                 if any(n.get("stage") == old for n in notes):
                     self._save_notes([dict(n, stage=new) if n.get("stage") == old else n
                                       for n in notes])
-                for path in [self.dir / "translation" / "run.json",
-                             *sorted((self.dir / "translation").glob("v*.json"))]:
+                # The translation's run and versions name the version of stage 3
+                # they come from; no other stage is named there.
+                for path in ([self.dir / "translation" / "run.json",
+                              *sorted((self.dir / "translation").glob("v*.json"))]
+                             if old == "template" else []):
                     if not path.is_file():
                         continue
                     data = json.loads(path.read_text(encoding="utf-8"))
@@ -140,6 +147,16 @@ class Project:
                     path.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
                 self.save()
                 self.log("stage_renamed", old=old, new=new)
+
+    def _rename_original(self) -> None:
+        """Move a project on from keeping its original as "source": the key in
+        ``project.json`` and the folder."""
+        with self.lock:
+            self.data = {("original" if k == "source" else k): v for k, v in self.data.items()}
+            if (self.dir / "source").is_dir() and not (self.dir / "original").exists():
+                (self.dir / "source").rename(self.dir / "original")
+            self.save()
+            self.log("renamed", old="source", new="original")
 
     # ----- persistence ----------------------------------------------------
 
@@ -154,31 +171,31 @@ class Project:
             f.write(json.dumps({"at": now(), "event": event, **data}, ensure_ascii=False) + "\n")
 
     @property
-    def source_path(self) -> Path:
-        return self.dir / "source" / self.data["source"]["file"]
+    def original_path(self) -> Path:
+        return self.dir / "original" / self.data["original"]["file"]
 
     def summary(self) -> dict:
         d = {k: self.data[k] for k in ("id", "title", "author", "year", "source_lang",
-                                       "target_lang", "source", "created", "stages")}
+                                       "target_lang", "original", "created", "stages")}
         d["published_in"] = self.data.get("published_in", "")   # not in projects made before it
         d["versions"] = {s: len(self.versions(s)) for s in VERSIONED}
         return d
 
     def set_calibre(self, book: dict | None, *, fill: bool = False) -> None:
-        """Name the Calibre title this project's source is (``book`` with an
+        """Name the Calibre title this project's original is (``book`` with an
         ``id``), or forget it (``None``). With ``fill`` an untouched title and
         an empty author are taken from Calibre."""
         with self.lock:
             if book is None:
-                self.data["source"].pop("calibre_id", None)
+                self.data["original"].pop("calibre_id", None)
             else:
-                self.data["source"]["calibre_id"] = int(book["id"])
-                if fill and book.get("title") and self.data["title"] == Path(self.data["source"]["file"]).stem:
+                self.data["original"]["calibre_id"] = int(book["id"])
+                if fill and book.get("title") and self.data["title"] == Path(self.data["original"]["file"]).stem:
                     self.data["title"] = book["title"]
                 if fill and book.get("authors") and not self.data["author"]:
                     self.data["author"] = book["authors"]
             self.save()
-        self.log("calibre", calibre_id=self.data["source"].get("calibre_id"))
+        self.log("calibre", calibre_id=self.data["original"].get("calibre_id"))
 
     def update_meta(self, meta: dict) -> None:
         with self.lock:
@@ -310,7 +327,13 @@ class Project:
 
     def notes(self) -> list[dict]:
         p = self._notes_path()
-        return json.loads(p.read_text(encoding="utf-8")) if p.exists() else []
+        notes = json.loads(p.read_text(encoding="utf-8")) if p.exists() else []
+        # Who asked a question was its "source" until December 2026; the next
+        # save writes it as "author", as a version names who made it.
+        for n in notes:
+            if "source" in n and "author" not in n:
+                n["author"] = n.pop("source")
+        return notes
 
     def _save_notes(self, notes: list[dict]) -> None:
         tmp = self._notes_path().with_suffix(".tmp")
