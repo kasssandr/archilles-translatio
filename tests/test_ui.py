@@ -245,6 +245,67 @@ def test_preparation_stage(server, client, env, engine, monkeypatch):
 
 
 @pytest.mark.parametrize("engine", ENGINES)
+def test_glossary_from_stage_three_to_the_settings(server, client, env, engine, monkeypatch):
+    from translatio import models
+    pdf = make_pdf(env / "s.pdf")
+    pid = client.post("/api/projects", files={"file": ("Sample.pdf", pdf.read_bytes())},
+                      data={"meta": json.dumps({"source_lang": "en", "target_lang": "de"})}).json()["id"]
+    wait(client, client.post(f"/api/projects/{pid}/scriptor").json()["id"])
+    client.post(f"/api/projects/{pid}/stages/master/close", json={"next": "preparation"})
+    client.post(f"/api/projects/{pid}/preparation/prepare")
+
+    def fake(provider, conf, model, system, parts, **kw):
+        if system.startswith("You are given names"):
+            listing = json.loads(parts[-1]["text"])
+            return models.Reply(json.dumps({"groups": [{"ids": [e["id"]], "form": e["form"]} for e in listing]}), 1, 1)
+        found = "aqueduct" in parts[-1]["text"]
+        return models.Reply(json.dumps({"passages": [], "names": [{"name": "aqueduct", "form": "Aquädukt", "kind": "other"}] if found else []}), 10, 5)
+
+    monkeypatch.setattr(models, "complete", fake)
+    with pw_api.sync_playwright() as pw:
+        try:
+            browser = getattr(pw, engine).launch()
+        except Exception as e:
+            pytest.skip(f"{engine} not available: {e}")
+        page = browser.new_page(viewport={"width": 1400, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("localStorage.setItem('translatio.lang','en')")
+        page.goto(f"{server}/#/p/{pid}/preparation")
+        page.wait_for_selector(".cm-content")
+        page.get_by_role("button", name="Find passages and names …").click()
+        page.get_by_role("button", name="Start", exact=True).click()
+        page.wait_for_selector(".name-group")
+        # into a new glossary
+        page.get_by_role("button", name="Into the glossary …").click()
+        page.wait_for_selector(".adopt-item")
+        page.get_by_placeholder("Name of the new glossary (e.g. the field)").fill("Roman building")
+        page.get_by_role("button", name="Take into the glossary").click()
+        page.wait_for_selector(".gl-mark")                   # the name is now the glossary's
+        assert page.locator(".prep label.check", has_text="Roman building").locator("input").is_checked()
+        # closing the stage asks first; nothing is left to take
+        page.get_by_role("button", name="Close…", exact=True).click()
+        page.wait_for_selector("text=The glossary knows all of this project's names.")
+        page.get_by_role("button", name="Not now").click()
+        page.wait_for_selector("text=Next stage")
+        page.keyboard.press("Escape")
+        # the settings list it and edit it
+        page.goto(f"{server}/#/settings")
+        page.wait_for_selector(".gl-row")
+        assert "Roman building" in page.locator(".gl-row").inner_text()
+        page.get_by_role("button", name="Edit", exact=True).click()
+        assert page.locator(".gl-entries .gl-entry input").first.input_value() == "Aquädukt"
+        page.locator(".gl-entries .gl-entry input").nth(2).fill("usual German form")
+        page.get_by_role("button", name="Save").last.click()
+        page.wait_for_selector(".gl-edit", state="detached")
+        browser.close()
+        assert errors == []
+    from translatio import glossary
+    g = glossary.load(glossary.list_all()[0]["id"])
+    assert g["entries"][0]["note"] == "usual German form" and g["entries"][0]["variants"] == ["aqueduct"]
+
+
+@pytest.mark.parametrize("engine", ENGINES)
 def test_translation_stage(server, client, env, engine, monkeypatch):
     from translatio import models, translate
     from test_api import _to_preparation
