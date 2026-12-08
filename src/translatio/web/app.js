@@ -4,7 +4,7 @@ import { t, finding, setLang, getLang } from "./i18n.js";
 import { h, toast, fail, modal, follow, fmt } from "./ui.js";
 import { createEditor } from "./editor.js";
 
-const STAGES = ["intake", "master", "preparation", "translation", "output"];
+const STAGES = ["intake", "master", "preparation", "translation", "production"];
 const PROVIDER_NAMES = { gemini: "Gemini", anthropic: "Anthropic", openai: "OpenAI-compatible" };
 const main = document.getElementById("main");
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -108,7 +108,7 @@ async function projectView(id, stage) {
   setTop(p, stage);
   if (stage === "intake") return intakeView(p);
   if (stage === "master" || stage === "preparation" || stage === "translation") return reviewView(p, stage);
-  return outputView(p);
+  return productionView(p);
 }
 
 function closeStageDialog(p, stage, open = { errors: 0, questions: 0, notes: 0 }, before) {
@@ -144,7 +144,7 @@ async function intakeView(p) {
   main.append(h("div", { class: "page" },
     h("h1", {}, t("stage_intake")),
     h("div", { class: "card" }, h("div", { class: "form" },
-      h("label", {}, t("source_file")), h("div", {}, p.source.file, info && info.count ? h("span", { class: "muted" }, ` · ${info.count} ${t("pages")}`) : null),
+      h("label", {}, t("original_file")), h("div", {}, p.original.file, info && info.count ? h("span", { class: "muted" }, ` · ${info.count} ${t("pages")}`) : null),
       cal && cal.configured ? calibreRow(p, cal) : null,
       field("title"), field("author"), field("year"), field("published_in", t("published_in_hint")),
       field("source_lang", t("lang_hint")), field("target_lang", t("lang_hint")))),
@@ -176,16 +176,16 @@ function calibreRow(p, cal) {
   return [h("label", {}, t("calibre")), body];
 }
 
-// ----- stage 5: output -------------------------------------------------------
+// ----- stage 5: production ---------------------------------------------------
 
 // The order on its three axes (docs/GLOSSARY.md), the files it makes, and
 // the files made. Every change to the order is saved at once.
-async function outputView(p) {
+async function productionView(p) {
   const lang = getLang();
-  const url = `/api/projects/${p.id}/output`;
+  const url = `/api/projects/${p.id}/production`;
   let state = await api.get(`${url}?lang=${lang}`);
   let failed = [];
-  const page = h("div", { class: "page output" });
+  const page = h("div", { class: "page production" });
   main.append(page);
 
   const save = async (change) => {
@@ -207,14 +207,14 @@ async function outputView(p) {
 
   function render() {
     page.innerHTML = "";
-    const st = p.stages.output.status;
-    page.append(h("h1", {}, t("stage_output")));
+    const st = p.stages.production.status;
+    page.append(h("h1", {}, t("stage_production")));
     if (!state.ready) {
       page.append(h("p", { class: "empty" }, t("out_none")));
       return;
     }
     const o = state.order;
-    const paged = (v) => v !== "reflow" && !state.source_is_pdf;
+    const paged = (v) => v !== "reflow" && !state.original_is_pdf;
     const title = h("input", { value: o.title || "", style: "width:100%" });
     title.onchange = () => save({ title: title.value });
     page.append(
@@ -225,10 +225,10 @@ async function outputView(p) {
           checks("texts", ["reading", "study"], (v) => t("text_" + v)),
           h("div", { class: "small muted" }, state.enrichments ? t("out_enrichments", { n: state.enrichments }) : t("out_no_enrichments"))),
         h("label", {}, t("out_setting")), h("div", {},
-          checks("settings", ["reference", "reflow", "tablet", "synopsis"], (v) => t("set_" + v), paged, (v) => t("set_" + v + "_hint")),
-          state.source_is_pdf ? null : h("div", { class: "small muted" }, t("out_needs_pdf"))),
+          checks("settings", ["page_for_page", "reflow", "tablet", "parallel"], (v) => t("set_" + v), paged, (v) => t("set_" + v + "_hint")),
+          state.original_is_pdf ? null : h("div", { class: "small muted" }, t("out_needs_pdf"))),
         o.settings.includes("reflow") ? [h("label", {}, t("out_marks")), h("div", {}, choice("marks", ["margin", "inline"], (v) => t("marks_" + v)))] : null,
-        o.settings.includes("synopsis") && state.source_is_pdf ? [h("label", {}, t("out_overrun")), h("div", {}, choice("overrun", ["extra", "extended"], (v) => t("overrun_" + v)))] : null,
+        o.settings.includes("parallel") && state.original_is_pdf ? [h("label", {}, t("out_overrun")), h("div", {}, choice("overrun", ["extra", "extended"], (v) => t("overrun_" + v)))] : null,
         h("label", {}, t("out_files")), checks("files", ["md", "pdf", "epub", "docx"], (v) => t("file_" + v))),
       h("h2", {}, t("out_plan")),
       h("div", { class: "card" },
@@ -252,14 +252,14 @@ async function outputView(p) {
           m.current ? null : h("span", { class: "small warn" }, " · ", t("out_outdated", { v: state.version })))))));
     }
     page.append(h("div", { class: "actions" }, st === "done"
-      ? h("button", { onclick: () => api.post(`/api/projects/${p.id}/stages/output/open`).then(route).catch(fail) }, t("reopen_stage"))
-      : h("button", { onclick: () => api.post(`/api/projects/${p.id}/stages/output/close`, { next: null }).then(route).catch(fail) }, t("close_output"))));
+      ? h("button", { onclick: () => api.post(`/api/projects/${p.id}/stages/production/open`).then(route).catch(fail) }, t("reopen_stage"))
+      : h("button", { onclick: () => api.post(`/api/projects/${p.id}/stages/production/close`, { next: null }).then(route).catch(fail) }, t("close_production"))));
   }
 
   async function make() {
     try {
       const job = await api.post(`${url}/run`, { lang });
-      const done = await follow(job, t("job_output"));
+      const done = await follow(job, t("job_production"));
       failed = (done.result && done.result.failed) || [];
       state = await api.get(`${url}?lang=${lang}`);
       render();
@@ -282,7 +282,7 @@ async function reviewView(p, stage) {
   const coupleBox = h("input", { type: "checkbox", checked: true });
   const pagesHead = h("div", { class: "pane-head" },
     h("button", { class: "icon", title: t("pdf_hide"), "aria-label": t("pdf_hide"), onclick: () => setPdf(false) }, "⟨"),
-    h("span", { class: "title", title: p.source.file }, p.source.file),
+    h("span", { class: "title", title: p.original.file }, p.original.file),
     counts, h("span", { class: "small", id: "page-ind" }),
     h("label", { class: "small muted", title: t("couple_title") }, coupleBox, " ", t("couple")),
     h("span", { class: "zoom" },
@@ -393,7 +393,7 @@ async function reviewView(p, stage) {
   // no text yet: the first Scriptor run, or the source text made from the master
   if (!data.versions.length) {
     edWrap.append(stage === "master"
-      ? h("div", { class: "placeholder" }, h("p", {}, t(readSource ? "first_read" : "first_run", { file: p.source.file })),
+      ? h("div", { class: "placeholder" }, h("p", {}, t(readSource ? "first_read" : "first_run", { file: p.original.file })),
           h("button", { class: "primary", onclick: runScriptor }, t(readSource ? "read_source" : "run_scriptor")))
       : stage === "preparation"
       ? h("div", { class: "placeholder" }, h("p", {}, t("first_source")),
@@ -412,7 +412,7 @@ async function reviewView(p, stage) {
     doc: data.text,
     onChange: () => {
       dirty = true; status.textContent = t("unsaved"); clearTimeout(saveTimer); saveTimer = setTimeout(save, 1200);
-      if (syn) { clearTimeout(spanTimer); spanTimer = setTimeout(refreshSpans, 400); }
+      if (parallel) { clearTimeout(spanTimer); spanTimer = setTimeout(refreshSpans, 400); }
     },
     onBubble: (id) => { const n = notes.find((x) => x.id === id); showTab(n ? "notes" : "findings", id); },
     onScroll: () => syncFrom("editor"),
@@ -429,7 +429,7 @@ async function reviewView(p, stage) {
     const its = findings.map((f) => ({ id: f.id, from: f.start, to: Math.min(f.end, ed.view.state.doc.length), kind: f.level,
       text: finding(f), label: f.level === "error" ? "!" : "i" }));
     for (const n of notes) if (n.span && n.status === "open")
-      its.push({ id: n.id, from: n.span[0], to: n.span[1], kind: n.kind, text: n.text + (n.answer ? ` — ${n.answer}` : ""), label: t(n.kind === "question" ? "question_from" : "note_title", { who: n.source || "" }) });
+      its.push({ id: n.id, from: n.span[0], to: n.span[1], kind: n.kind, text: n.text + (n.answer ? ` — ${n.answer}` : ""), label: t(n.kind === "question" ? "question_from" : "note_title", { who: n.author || "" }) });
     return its;
   }
   function refreshCounts(c) { counts.textContent = c && c.pages != null ? t("counts", c) : ""; }
@@ -467,15 +467,15 @@ async function reviewView(p, stage) {
   // the page) or, in stage 4, against the source text paragraph by paragraph
   async function loadLayout() { try { layout = await api.get(`/api/projects/${pid}/layout?stage=${stage}`); } catch (e) { layout = []; } }
   loadLayout();
-  let synOn = false, synLayout = [], curPar = null;
+  let parallelOn = false, parallelLayout = [], curPar = null;
   let lockUntil = 0, lockBy = "";
-  const lay = () => (synOn ? synLayout : layout);
-  const leftBox = () => (synOn ? synBox : pagesBox);
+  const lay = () => (parallelOn ? parallelLayout : layout);
+  const leftBox = () => (parallelOn ? parallelBox : pagesBox);
   const leftY = (par) => { if (par.el) return par.el.offsetTop; const f = figs[par.pos - 1]; return f ? f.offsetTop + par.y * f.offsetHeight : 0; };
   const edH = (off) => ed.view.lineBlockAt(Math.min(off, ed.view.state.doc.length)).top;
   function parIndex(L, pred) { let lo = 0, hi = L.length - 1, k = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (pred(L[m])) { k = m; lo = m + 1; } else hi = m - 1; } return k; }
   function showAt(a, y) {
-    if (synOn) {
+    if (parallelOn) {
       if (curPar !== a.el) { if (curPar) curPar.classList.remove("cur"); curPar = a.el; curPar.classList.add("cur"); }
       document.getElementById("page-ind").textContent = a.page ? t("page_short", { page: a.page }) : "";
     } else {
@@ -515,75 +515,75 @@ async function reviewView(p, stage) {
   pagesBox.addEventListener("scroll", () => syncFrom("pages"), { passive: true });
   resync = () => syncFrom("editor");
 
-  // stage 4: the synopsis, the source text beside the translation, and what can
+  // stage 4: the parallel view, the source text beside the translation, and what can
   // be done to one paragraph: copy it out, paste a version in, translate anew
-  const synBox = h("div", { class: "synopsis", hidden: true });
-  const synHint = h("div", { class: "syn-hint", hidden: true });
-  let syn = null, synEls = [], spans = [], spanTimer = null;
+  const parallelBox = h("div", { class: "parallel", hidden: true });
+  const parallelHint = h("div", { class: "parallel-hint", hidden: true });
+  let parallel = null, parallelEls = [], spans = [], spanTimer = null;
   if (stage === "translation") {
-    left.append(synHint, synBox);
-    synBox.addEventListener("scroll", () => syncFrom("pages"), { passive: true });
+    left.append(parallelHint, parallelBox);
+    parallelBox.addEventListener("scroll", () => syncFrom("pages"), { passive: true });
     const segBtns = {};
     const seg = h("span", { class: "seg" },
-      segBtns.text = h("button", { title: t("syn_text_title"), onclick: () => setLeftMode("text") }, t("syn_text")),
-      segBtns.pdf = h("button", { title: t("syn_pdf_title"), onclick: () => setLeftMode("pdf") }, "PDF"));
+      segBtns.text = h("button", { title: t("parallel_source_title"), onclick: () => setLeftMode("text") }, t("parallel_source")),
+      segBtns.pdf = h("button", { title: t("parallel_pdf_title"), onclick: () => setLeftMode("pdf") }, "PDF"));
     pagesHead.insertBefore(seg, pagesHead.children[1]);
     if (noPages) seg.hidden = true;
     var setLeftMode = (m) => {
-      synOn = m === "text" && !!syn; keep("leftMode", m);
-      left.classList.toggle("text-mode", synOn);
-      pagesBox.hidden = synOn; synBox.hidden = !synOn;
-      segBtns.text.classList.toggle("on", synOn); segBtns.pdf.classList.toggle("on", !synOn);
-      requestAnimationFrame(() => { if (!synOn) sizePages(); resync(); });
+      parallelOn = m === "text" && !!parallel; keep("leftMode", m);
+      left.classList.toggle("text-mode", parallelOn);
+      pagesBox.hidden = parallelOn; parallelBox.hidden = !parallelOn;
+      segBtns.text.classList.toggle("on", parallelOn); segBtns.pdf.classList.toggle("on", !parallelOn);
+      requestAnimationFrame(() => { if (!parallelOn) sizePages(); resync(); });
     };
     try {
       const [ps, st] = await Promise.all([api.get(`/api/projects/${pid}/translation/paragraphs`), api.get(`/api/projects/${pid}/translation/status`)]);
-      syn = ps;
-      synEls = syn.paragraphs.map((x, i) => {
-        const acts = x.marks_only ? null : h("span", { class: "syn-acts" },
-          h("button", { class: "icon", title: t("syn_copy"), "aria-label": t("syn_copy"), onclick: (e) => { e.stopPropagation(); copyPar(i); } }, "⧉"),
-          h("button", { class: "icon", title: t("syn_paste"), "aria-label": t("syn_paste"), onclick: (e) => { e.stopPropagation(); pasteDialog(i); } }, "⇲"),
-          h("button", { class: "icon", title: t("syn_redo"), "aria-label": t("syn_redo"), onclick: (e) => { e.stopPropagation(); redoDialog(i); } }, "↻"));
-        const el = h("div", { class: `syn-par ${x.marks_only ? "marks-only" : ""} ${x.status === "failed" ? "failed" : ""}`, "data-i": i,
-          onclick: () => { const sp = spans[i]; if (sp && spans.length === syn.paragraphs.length) ed.reveal(sp.from, sp.to); } },
-          h("div", { class: "syn-text", html: mdHtml(x.src) }), acts);
-        synBox.append(el);
+      parallel = ps;
+      parallelEls = parallel.paragraphs.map((x, i) => {
+        const acts = x.marks_only ? null : h("span", { class: "parallel-acts" },
+          h("button", { class: "icon", title: t("parallel_copy"), "aria-label": t("parallel_copy"), onclick: (e) => { e.stopPropagation(); copyPar(i); } }, "⧉"),
+          h("button", { class: "icon", title: t("parallel_paste"), "aria-label": t("parallel_paste"), onclick: (e) => { e.stopPropagation(); pasteDialog(i); } }, "⇲"),
+          h("button", { class: "icon", title: t("parallel_redo"), "aria-label": t("parallel_redo"), onclick: (e) => { e.stopPropagation(); redoDialog(i); } }, "↻"));
+        const el = h("div", { class: `parallel-par ${x.marks_only ? "marks-only" : ""} ${x.status === "failed" ? "failed" : ""}`, "data-i": i,
+          onclick: () => { const sp = spans[i]; if (sp && spans.length === parallel.paragraphs.length) ed.reveal(sp.from, sp.to); } },
+          h("div", { class: "parallel-text", html: mdHtml(x.src) }), acts);
+        parallelBox.append(el);
         return el;
       });
-      if (st.run && st.run.outdated) synHint.append(h("div", {}, t("syn_outdated", { n: st.run.changed })),
-        h("button", { class: "small", onclick: translateDialog }, t("syn_outdated_go")));
+      if (st.run && st.run.outdated) parallelHint.append(h("div", {}, t("parallel_outdated", { n: st.run.changed })),
+        h("button", { class: "small", onclick: translateDialog }, t("parallel_outdated_go")));
       refreshSpans();
       setLeftMode(noPages ? "text" : pref("leftMode", "text"));
-      if (noPages) grid.classList.remove("no-pages");   // the synopsis takes the left pane
+      if (noPages) grid.classList.remove("no-pages");   // the parallel view takes the left pane
     } catch (e) { fail(e); }
   }
   function refreshSpans() {
-    if (!syn) return;
+    if (!parallel) return;
     const text = ed.text();
     spans = parSpans(text);
-    const ok = spans.length === syn.paragraphs.length;
-    synBox.classList.toggle("locked", !ok);
-    synHint.querySelector(".count")?.remove();
-    if (!ok) synHint.prepend(h("div", { class: "count" }, t("syn_count", { now: spans.length, source: syn.paragraphs.length })));
-    synHint.hidden = !synHint.childNodes.length;
-    const n = Math.min(spans.length, synEls.length);
-    synLayout = [];
-    for (let i = 0; i < n; i++) synLayout.push({ offset: spans[i].from, el: synEls[i], page: pageLabelAt(text, spans[i].from) });
+    const ok = spans.length === parallel.paragraphs.length;
+    parallelBox.classList.toggle("locked", !ok);
+    parallelHint.querySelector(".count")?.remove();
+    if (!ok) parallelHint.prepend(h("div", { class: "count" }, t("parallel_count", { now: spans.length, source: parallel.paragraphs.length })));
+    parallelHint.hidden = !parallelHint.childNodes.length;
+    const n = Math.min(spans.length, parallelEls.length);
+    parallelLayout = [];
+    for (let i = 0; i < n; i++) parallelLayout.push({ offset: spans[i].from, el: parallelEls[i], page: pageLabelAt(text, spans[i].from) });
   }
-  const parOk = () => { refreshSpans(); if (spans.length !== syn.paragraphs.length) { toast(t("syn_count", { now: spans.length, source: syn.paragraphs.length }), true); return false; } return true; };
+  const parOk = () => { refreshSpans(); if (spans.length !== parallel.paragraphs.length) { toast(t("parallel_count", { now: spans.length, source: parallel.paragraphs.length }), true); return false; } return true; };
   function putPar(i, text) {
     if (!parOk()) return;
     const sp = spans[i];
     ed.replace(sp.from, sp.to, text.trim());
     refreshSpans();
     ed.reveal(sp.from, sp.from + text.trim().length);
-    toast(t("syn_applied", { n: i + 1 }));
+    toast(t("parallel_applied", { n: i + 1 }));
   }
   async function copyPar(i) {
-    const txt = syn.paragraphs[i].plain;
+    const txt = parallel.paragraphs[i].plain;
     try { await navigator.clipboard.writeText(txt); }
     catch (_) { const ta = h("textarea", {}, txt); document.body.append(ta); ta.select(); document.execCommand("copy"); ta.remove(); }
-    toast(t("syn_copied", { n: i + 1 }));
+    toast(t("parallel_copied", { n: i + 1 }));
   }
   function issueList(found) {
     return found && found.length ? h("ul", { class: "small issues" }, found.map((f) => h("li", {}, finding(f)))) : null;
@@ -601,7 +601,7 @@ async function reviewView(p, stage) {
     };
     modal((close) => h("div", { class: "wide-modal" }, h("h2", {}, t("paste_title", { n: i + 1 })),
       h("p", { class: "muted small" }, t("paste_body")),
-      h("div", { class: "syn-src small" }, syn.paragraphs[i].plain),
+      h("div", { class: "parallel-src small" }, parallel.paragraphs[i].plain),
       ta, info,
       h("div", { class: "actions" },
         h("button", { class: "primary", onclick: async () => {
@@ -640,8 +640,8 @@ async function reviewView(p, stage) {
         const out = h("textarea", { rows: 7 }); out.value = r.text;
         result.innerHTML = "";
         result.append(h("div", { class: "redo-cmp" },
-          h("div", {}, h("div", { class: "small muted" }, t("syn_now")), h("div", { class: "syn-src small" }, current)),
-          h("div", {}, h("div", { class: "small muted" }, `${t("syn_new")} · ${r.model}`), out)),
+          h("div", {}, h("div", { class: "small muted" }, t("parallel_now")), h("div", { class: "parallel-src small" }, current)),
+          h("div", {}, h("div", { class: "small muted" }, `${t("parallel_new")} · ${r.model}`), out)),
           issueList(r.issues),
           h("div", { class: "actions" }, h("button", { class: "primary", onclick: () => { putPar(i, out.value); closeIt(); } }, t("take"))));
       } catch (e) { fail(e); }
@@ -649,7 +649,7 @@ async function reviewView(p, stage) {
     };
     let closeIt;
     modal((close) => { closeIt = close; return h("div", { class: "wide-modal" }, h("h2", {}, t("redo_title", { n: i + 1 })),
-      h("div", { class: "syn-src small" }, syn.paragraphs[i].plain),
+      h("div", { class: "parallel-src small" }, parallel.paragraphs[i].plain),
       note, h("div", { class: "row redo-model" }, prov, model), est,
       h("div", { class: "actions" }, goBtn = h("button", { class: "primary", onclick: go }, t("redo_go")),
         h("button", { class: "ghost", onclick: close }, t("close"))),
@@ -832,7 +832,7 @@ async function reviewView(p, stage) {
     modal((close) => h("div", { class: "archillator" }, h("h2", {}, t("arch_title")),
       h("p", {}, t("arch_body")),
       h("p", {}, t("arch_step1", { v: String(st.preparation).padStart(3, "0") })),
-      h("p", { class: "row" }, h("a", { href: url + "source", download: true }, `↓ ${t("arch_source")}`),
+      h("p", { class: "row" }, h("a", { href: url + "source_text", download: true }, `↓ ${t("arch_source")}`),
         h("a", { href: url + "briefing", download: true }, `↓ ${t("arch_briefing")}`)),
       h("p", {}, t("arch_step2")),
       h("p", {}, h("a", { href: "https://archilles.org/archillator/", target: "_blank", rel: "noopener" }, `${t("arch_open")} ↗`)),
@@ -1076,7 +1076,7 @@ async function reviewView(p, stage) {
         sideBody.append(h("div", { class: `item ${n.kind} ${n.status !== "open" ? "closed" : ""}`, id: `i-${n.id}`,
           onclick: () => n.span && ed.reveal(n.span[0], n.span[1]) },
           h("div", { class: "where" }, n.span ? t("page_short", { page: pageLabelAt(text, n.span[0]) ?? t("line") }) : t("orphaned"),
-            n.kind === "question" ? ` · ${t("question_from", { who: n.source || "" })}` : "", n.anchor.quote ? ` · „${n.anchor.quote.slice(0, 40)}“` : ""),
+            n.kind === "question" ? ` · ${t("question_from", { who: n.author || "" })}` : "", n.anchor.quote ? ` · „${n.anchor.quote.slice(0, 40)}“` : ""),
           n.text, ans,
           h("div", { class: "row" },
             h("button", { onclick: (e) => { e.stopPropagation(); api.patch(`/api/projects/${pid}/notes/${n.id}`, { status: n.status === "open" ? "done" : "open" }).then(reload).catch(fail); } }, n.status === "open" ? t("done") : t("reopen")),
@@ -1107,7 +1107,7 @@ async function reviewView(p, stage) {
   };
 }
 
-// ----- the synopsis's helpers --------------------------------------------------
+// ----- the parallel view's helpers ---------------------------------------------
 
 // The paragraphs of a text as the server splits them: after the front matter,
 // blocks between blank lines.

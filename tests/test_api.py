@@ -316,16 +316,16 @@ def test_the_translation_keeps_a_blank_line_after_the_header(client, env, monkey
     assert "---\n\n[p. 11]" in text
 
 
-def test_synopsis_paragraphs_one_to_one(client, env, monkeypatch):
+def test_parallel_view_paragraphs_one_to_one(client, env, monkeypatch):
     from translatio import translate
     pid = _translated(client, env, monkeypatch)
-    syn = client.get(f"/api/projects/{pid}/translation/paragraphs").json()
+    view = client.get(f"/api/projects/{pid}/translation/paragraphs").json()
     _, pars = translate.split(client.get(f"/api/projects/{pid}/text/translation").json()["text"])
-    assert len(syn["paragraphs"]) == len(pars) and not syn["outdated"]
-    first = next(x for x in syn["paragraphs"] if "harbour" in x["src"] and not x["src"].startswith("[^"))
+    assert len(view["paragraphs"]) == len(pars) and not view["outdated"]
+    first = next(x for x in view["paragraphs"] if "harbour" in x["src"] and not x["src"].startswith("[^"))
     assert "[^1]" in first["src"] and first["plain"] == "The old temple stood by the harbour. Its builders came from afar."
-    assert [x for x in syn["paragraphs"] if x["marks_only"]][0]["src"] == "[p. 11]"
-    strabo = next(x for x in syn["paragraphs"] if "Strabo" in x["src"])
+    assert [x for x in view["paragraphs"] if x["marks_only"]][0]["src"] == "[p. 11]"
+    strabo = next(x for x in view["paragraphs"] if "Strabo" in x["src"])
     assert "<dnt>" not in strabo["plain"]
 
 
@@ -340,8 +340,8 @@ def test_one_paragraph_anew_with_a_remark_and_another_model(client, env, monkeyp
         return models.Reply("Der Senat versammelte sich in der Basilika.[^2]", 7, 9)
 
     monkeypatch.setattr(models, "complete", fake)
-    syn = client.get(f"/api/projects/{pid}/translation/paragraphs").json()["paragraphs"]
-    i = next(k for k, x in enumerate(syn) if x["src"].startswith("The senate"))
+    view = client.get(f"/api/projects/{pid}/translation/paragraphs").json()["paragraphs"]
+    i = next(k for k, x in enumerate(view) if x["src"].startswith("The senate"))
     est = client.post(f"/api/projects/{pid}/translation/paragraphs/{i}/estimate",
                       json={"note": "less stiff", "provider": "anthropic", "model": "claude-x"}).json()
     assert est["model"] == "claude-x" and est["tokens_in"] > 0
@@ -364,13 +364,13 @@ def test_one_paragraph_anew_with_a_remark_and_another_model(client, env, monkeyp
 
 def test_paste_puts_the_marks_back(client, env, monkeypatch):
     pid = _translated(client, env, monkeypatch)
-    syn = client.get(f"/api/projects/{pid}/translation/paragraphs").json()["paragraphs"]
-    i = next(k for k, x in enumerate(syn) if x["src"].startswith("The old temple"))
+    view = client.get(f"/api/projects/{pid}/translation/paragraphs").json()["paragraphs"]
+    i = next(k for k, x in enumerate(view) if x["src"].startswith("The old temple"))
     r = client.post(f"/api/projects/{pid}/translation/paragraphs/{i}/paste",
                     json={"text": "Der alte Tempel stand am Hafen. Seine Erbauer kamen von weit her."}).json()
     assert r["text"] == "Der alte Tempel stand am Hafen.[^1] Seine Erbauer kamen von weit her."
     assert r["placed"] == 1 and r["issues"] == []
-    d = next(k for k, x in enumerate(syn) if x["src"].startswith("[^1]:"))
+    d = next(k for k, x in enumerate(view) if x["src"].startswith("[^1]:"))
     r = client.post(f"/api/projects/{pid}/translation/paragraphs/{d}/paste", json={"text": "Zum Hafen siehe Smith."}).json()
     assert r["text"] == "[^1]: Zum Hafen siehe Smith." and r["issues"] == []
 
@@ -442,8 +442,8 @@ def test_an_epub_goes_the_same_way_without_page_images(client, env, monkeypatch)
     monkeypatch.setattr(models, "complete", fake)
     done = wait(client, client.post(f"/api/projects/{pid}/translation/run").json()["id"])
     assert done["result"]["left"] == 0
-    syn = client.get(f"/api/projects/{pid}/translation/paragraphs").json()["paragraphs"]
-    assert any("harbour" in x["src"] for x in syn)
+    view = client.get(f"/api/projects/{pid}/translation/paragraphs").json()["paragraphs"]
+    assert any("harbour" in x["src"] for x in view)
 
 
 def test_a_file_translatio_cannot_read_is_refused(client, env):
@@ -451,29 +451,29 @@ def test_a_file_translatio_cannot_read_is_refused(client, env):
     assert r.status_code == 415
 
 
-def test_the_output_sets_the_translation_as_ordered(client, env, monkeypatch):
+def test_production_sets_the_translation_as_ordered(client, env, monkeypatch):
     import pymupdf
     pid = _translated(client, env, monkeypatch)
     assert client.get("/api/settings").json()["output_dir"].endswith("Output")
-    s = client.get(f"/api/projects/{pid}/output?lang=de").json()
-    assert s["ready"] and s["source_is_pdf"] and s["enrichments"] == 0
+    s = client.get(f"/api/projects/{pid}/production?lang=de").json()
+    assert s["ready"] and s["original_is_pdf"] and s["enrichments"] == 0
     # The fake translation puts its mark before the heading too: no heading
     # opens the text, and the files are named by the intake's title.
     assert s["order"]["title"] == ""
-    assert [i["name"] for i in s["plan"]] == ["Sample Article (Fließsatz).pdf"]
+    assert [i["name"] for i in s["plan"]] == ["Sample Article (Neuumbruch).pdf"]
 
-    s = client.put(f"/api/projects/{pid}/output/order?lang=de", json={
-        "texts": ["reading", "study"], "settings": ["reflow", "synopsis", "bogus"],
+    s = client.put(f"/api/projects/{pid}/production/order?lang=de", json={
+        "texts": ["reading", "study"], "settings": ["reflow", "parallel", "bogus"],
         "files": ["md", "pdf", "epub", "docx"], "title": "Der Tempel"}).json()
     # Without enrichments both versions are one text, made once and not named.
     assert [i["name"] for i in s["plan"]] == [
-        "Der Tempel.md", "Sample Article (Master).md", "Der Tempel (Fließsatz).pdf",
+        "Der Tempel.md", "Sample Article (Master).md", "Der Tempel (Neuumbruch).pdf",
         "Der Tempel (Synopse).pdf", "Der Tempel.epub", "Der Tempel.docx"]
 
-    job = wait(client, client.post(f"/api/projects/{pid}/output/run", json={"lang": "de"}).json()["id"])
+    job = wait(client, client.post(f"/api/projects/{pid}/production/run", json={"lang": "de"}).json()["id"])
     assert job["status"] == "done", job
     assert job["result"]["failed"] == [] and len(job["result"]["made"]) == 6
-    s = client.get(f"/api/projects/{pid}/output?lang=de").json()
+    s = client.get(f"/api/projects/{pid}/production?lang=de").json()
     assert all(m["exists"] and m["current"] for m in s["made"])
 
     out = env / "projects" / "Output"
@@ -481,46 +481,46 @@ def test_the_output_sets_the_translation_as_ordered(client, env, monkeypatch):
     assert 'title: "Der Tempel"' in md and 'language: "de"' in md and 'original_language: "en"' in md
     assert "original_title:" in md and (out / "Der Tempel.md.pagination.json").is_file()
     assert "DE The old temple" not in (out / "Sample Article (Master).md").read_text(encoding="utf-8")
-    pdf = pymupdf.open(out / "Der Tempel (Fließsatz).pdf")
+    pdf = pymupdf.open(out / "Der Tempel (Neuumbruch).pdf")
     assert "Der Tempel" in pdf[0].get_text()
     assert "Original: " in pdf[1].get_text() and "Der Tempel.md" in pdf[1].get_text()
 
-    r = client.get(f"/api/projects/{pid}/output/file", params={"name": "Der Tempel (Fließsatz).pdf"})
+    r = client.get(f"/api/projects/{pid}/production/file", params={"name": "Der Tempel (Neuumbruch).pdf"})
     assert r.status_code == 200 and r.content[:4] == b"%PDF"
     assert r.headers["content-disposition"].startswith("inline")
-    assert client.get(f"/api/projects/{pid}/output/file", params={"name": "../project.json"}).status_code == 404
+    assert client.get(f"/api/projects/{pid}/production/file", params={"name": "../project.json"}).status_code == 404
 
 
-def test_the_output_names_the_versions_where_the_text_is_enriched(client, env, monkeypatch):
-    from translatio import output
+def test_production_names_the_editions_where_the_text_is_enriched(client, env, monkeypatch):
+    from translatio import production
     pid = _translated(client, env, monkeypatch)
     t = client.get(f"/api/projects/{pid}/text/translation").json()
     text = t["text"].replace("Its builders", "Its builders [Übers.: its masons]", 1)
     client.put(f"/api/projects/{pid}/text/translation", json={"text": text, "sha": t["sha"]})
     client.post(f"/api/projects/{pid}/text/translation/commit", json={"label": "enriched"})
-    s = client.put(f"/api/projects/{pid}/output/order?lang=en", json={
-        "texts": ["reading", "study"], "settings": ["reference", "tablet"], "files": ["pdf", "epub"]}).json()
+    s = client.put(f"/api/projects/{pid}/production/order?lang=en", json={
+        "texts": ["reading", "study"], "settings": ["page_for_page", "tablet"], "files": ["pdf", "epub"]}).json()
     assert s["enrichments"] == 1
     assert [i["name"] for i in s["plan"]] == [
-        "Sample Article (reading version, reference).pdf", "Sample Article (reading version, tablet).pdf",
-        "Sample Article (study version, reference).pdf", "Sample Article (study version, tablet).pdf",
-        "Sample Article (reading version).epub", "Sample Article (study version).epub"]
+        "Sample Article (reading edition, page for page).pdf", "Sample Article (reading edition, tablet).pdf",
+        "Sample Article (study edition, page for page).pdf", "Sample Article (study edition, tablet).pdf",
+        "Sample Article (reading edition).epub", "Sample Article (study edition).epub"]
     # An original that is no PDF has no pages to keep: only the reflow remains.
-    monkeypatch.setattr(output, "source_is_pdf", lambda p: False)
-    s = client.put(f"/api/projects/{pid}/output/order?lang=en", json={"settings": ["reference", "reflow"]}).json()
+    monkeypatch.setattr(production, "original_is_pdf", lambda p: False)
+    s = client.put(f"/api/projects/{pid}/production/order?lang=en", json={"settings": ["page_for_page", "reflow"]}).json()
     assert [i["name"] for i in s["plan"] if i["kind"] == "pdf"] == [
-        "Sample Article (reading version, reflow).pdf", "Sample Article (study version, reflow).pdf"]
+        "Sample Article (reading edition, reflow).pdf", "Sample Article (study edition, reflow).pdf"]
 
 
 def test_a_translation_from_the_archillator_comes_back_checked(client, env):
-    from translatio import output, settings, translate
+    from translatio import production, settings, translate
     from translatio.project import Project
     pid = _to_preparation(client, env)
     src = client.get(f"/api/projects/{pid}/text/preparation").json()["text"]
     front, pars = translate.split(src)
 
     # out: the source text and its briefing, named as Scriptor names the pair
-    r = client.get(f"/api/projects/{pid}/preparation/export", params={"file": "source"})
+    r = client.get(f"/api/projects/{pid}/preparation/export", params={"file": "source_text"})
     assert r.status_code == 200 and r.text == src
     assert "filename*=UTF-8''Sample%20Article.translate.md" in r.headers["content-disposition"]
     b = client.get(f"/api/projects/{pid}/preparation/export", params={"file": "briefing"})
@@ -555,5 +555,5 @@ def test_a_translation_from_the_archillator_comes_back_checked(client, env):
     assert [f["code"] for f in tr["findings"] if f["code"].startswith("tr_")] == ["tr_dnt"]
     assert tr["text"].startswith(front) and "DE The aqueduct" in tr["text"]
     # the colophon names the tool and the model the Archillator wrote
-    head = output.prepared(Project(settings.root() / pid), tr["text"], "T").split("\n---\n")[0]
+    head = production.prepared(Project(settings.root() / pid), tr["text"], "T").split("\n---\n")[0]
     assert 'translated_with: "Archillator, gemini-3.8-flash"' in head

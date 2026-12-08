@@ -285,7 +285,7 @@ def test_translation_stage(server, client, env, engine, monkeypatch):
 
 
 @pytest.mark.parametrize("engine", ENGINES)
-def test_synopsis_paste_and_translate_anew(server, client, env, engine, monkeypatch):
+def test_parallel_view_paste_and_translate_anew(server, client, env, engine, monkeypatch):
     from translatio import models, translate
     from test_api import _to_preparation
     pid = _to_preparation(client, env)
@@ -310,14 +310,14 @@ def test_synopsis_paste_and_translate_anew(server, client, env, engine, monkeypa
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.add_init_script("localStorage.setItem('translatio.lang','en')")
         page.goto(f"{server}/#/p/{pid}/translation")
-        page.wait_for_selector(".synopsis .syn-par")
+        page.wait_for_selector(".parallel .parallel-par")
         assert "null" not in page.locator(".middle .pane-head").inner_text()
-        assert page.locator(".syn-par").count() == n
-        assert page.locator(".synopsis").is_visible() and not page.locator(".pages").is_visible()
-        assert page.locator(".syn-par sup.s-ref").count() >= 2
+        assert page.locator(".parallel-par").count() == n
+        assert page.locator(".parallel").is_visible() and not page.locator(".pages").is_visible()
+        assert page.locator(".parallel-par sup.s-ref").count() >= 2
 
         # paste a version from elsewhere: the note reference comes back
-        old = page.locator(".syn-par", has_text="The old temple stood")
+        old = page.locator(".parallel-par", has_text="The old temple stood")
         old.hover()
         old.get_by_role("button", name="Paste a translation made elsewhere").click()
         page.locator(".modal textarea").fill("Der alte Tempel stand am Hafen. Seine Erbauer kamen von weit her.")
@@ -325,7 +325,7 @@ def test_synopsis_paste_and_translate_anew(server, client, env, engine, monkeypa
         page.wait_for_function("() => document.querySelector('.cm-content').innerText.includes('am Hafen.[^1] Seine Erbauer')")
 
         # one paragraph anew, with a remark
-        sen = page.locator(".syn-par", has_text="The senate met")
+        sen = page.locator(".parallel-par", has_text="The senate met")
         sen.hover()
         sen.get_by_role("button", name="Translate this paragraph anew").click()
         page.locator(".modal textarea").first.fill("less stiff")
@@ -337,9 +337,9 @@ def test_synopsis_paste_and_translate_anew(server, client, env, engine, monkeypa
 
         # the left pane switches to the page images and back
         page.locator(".seg button", has_text="PDF").click()
-        assert page.locator(".pages").is_visible() and not page.locator(".synopsis").is_visible()
+        assert page.locator(".pages").is_visible() and not page.locator(".parallel").is_visible()
         page.locator(".seg button", has_text="Source text").click()
-        assert page.locator(".synopsis").is_visible()
+        assert page.locator(".parallel").is_visible()
         page.wait_for_timeout(1600)       # autosave
         browser.close()
         assert errors == []
@@ -371,7 +371,7 @@ def test_an_epub_master_without_page_images(server, client, env, engine):
 
 
 @pytest.mark.parametrize("engine", ENGINES)
-def test_output_stage(server, client, env, engine, monkeypatch):
+def test_production_stage(server, client, env, engine, monkeypatch):
     from test_api import _translated
     pid = _translated(client, env, monkeypatch)
     with pw_api.sync_playwright() as pw:
@@ -383,17 +383,17 @@ def test_output_stage(server, client, env, engine, monkeypatch):
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.add_init_script("localStorage.setItem('translatio.lang','de')")
-        page.goto(f"{server}/#/p/{pid}/output")
-        title = page.locator(".output .form input:not([type=checkbox])").first
+        page.goto(f"{server}/#/p/{pid}/production")
+        title = page.locator(".production .form input:not([type=checkbox])").first
         title.fill("Der Tempel")
         title.press("Tab")
-        page.wait_for_selector("ul.files li:has-text('Der Tempel (Fließsatz).pdf')")
+        page.wait_for_selector("ul.files li:has-text('Der Tempel (Neuumbruch).pdf')")
         page.get_by_label("EPUB").check()
         page.wait_for_selector("ul.files li:has-text('Der Tempel.epub')")
         assert page.get_by_label("Synopse").is_enabled()
         page.get_by_role("button", name="Dateien erzeugen").click()
         page.wait_for_selector("a:has-text('Der Tempel.epub')", timeout=120000)
-        assert page.locator("a:has-text('Der Tempel (Fließsatz).pdf')").count() == 1
+        assert page.locator("a:has-text('Der Tempel (Neuumbruch).pdf')").count() == 1
         if shot := os.environ.get("TRANSLATIO_SHOT"):
             page.screenshot(path=shot, full_page=True)
         browser.close()

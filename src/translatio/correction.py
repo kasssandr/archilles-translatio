@@ -130,7 +130,7 @@ def run(project: Project, labels: list[str], job: Job) -> dict:
         defs = _defs(new)
         refs = [n for n in dict.fromkeys(NOTE_REF.findall(sec)) if n in defs]
         notes_txt = "\n".join(defs[n][2] for n in refs)
-        png = pages.render(project.source_path, pos, 1600, project.data["id"]).read_bytes()
+        png = pages.render(project.original_path, pos, 1600, project.data["id"]).read_bytes()
         user = f"SECTION (page {lab}):\n{sec}\n\nNOTES:\n{notes_txt or '(none)'}"
         if notes_by_page.get(lab):
             user += "\n\nTHE EDITOR'S REMARKS ON THIS PAGE:\n" + "\n".join(notes_by_page[lab])
@@ -221,7 +221,7 @@ def apply(project: Project, pid: str, accept: list[int]) -> dict:
                 if i >= 0:
                     anchor = anchors.make(new, i, i + len(q["quote"]))
             project.add_note("master", "question", q["question"],
-                             anchor or {"page": q["page"], "quote": "", "occ": 0}, source=prop["model"])
+                             anchor or {"page": q["page"], "quote": "", "occ": 0}, author=prop["model"])
         prop["status"] = "applied"
         prop["accepted"] = sorted(accept)
         _proposals_dir(project).joinpath(f"{pid}.json").write_text(

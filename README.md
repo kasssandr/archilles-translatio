@@ -22,9 +22,9 @@ only you close a stage, and you decide what comes next.
 | 2 Master | the transcription in the original language is faithful and ready to translate |
 | 3 Preparation | quotations in third languages and name forms are decided; the result is the source text the translation is made from |
 | 4 Translation | the translation is complete and checked |
-| 5 Output | the files you ordered (Markdown, PDF, EPUB, Word) are made and delivered |
+| 5 Production | the files you ordered (Markdown, PDF, EPUB, Word) are made and delivered |
 
-The names of the stages and of the outputs, in English and German, are in
+The names of the stages and of what production makes, in English and German, are in
 [docs/GLOSSARY.md](docs/GLOSSARY.md).
 
 In the master stage you see the page image on the left and the master on the right; both
@@ -42,9 +42,9 @@ Archillator…** in stage 4 gives you both files, and the translation made there
 into stage 4, where it is checked paragraph by paragraph as if it had been made here (note
 references, page marks, note definitions, protected passages).
 
-In the output you order the translation on three axes: the reading or the study version,
+In production you order the translation on three axes: the reading or the study edition,
 how a PDF is set (page for page with the original, running on, for a tablet, or beside the
-original as a synopsis), and the files. Scriptor sets each of them; the colophon on the back
+original as a parallel text), and the files. Scriptor sets each of them; the colophon on the back
 of the title page cites the original. The files go to `Documents/Translatio/Output`, or to
 the folder you choose in the settings, under names that say what each is.
 

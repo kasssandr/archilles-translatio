@@ -1,8 +1,9 @@
-"""Stage 5, the output: the translation set as the person orders it, by Scriptor.
+"""Stage 5, production: the translation set as the person orders it, by Scriptor.
 
 An order is one choice or more on each of three axes (docs/GLOSSARY.md):
-which text (reading or study version), how a PDF is set (reference, reflow,
-tablet, synopsis) and which files (Markdown, PDF, EPUB, Word). Every file is
+which text (reading or study edition), how a PDF is set (page for page,
+reflow, tablet, parallel text) and which files (Markdown, PDF, EPUB, Word).
+Every file is
 made by Scriptor from the translation as it stands at its last version, and
 lands in the output folder of the settings under a name that says what it is.
 
@@ -24,21 +25,23 @@ from translatio import calibre, settings
 from translatio.jobs import Cancelled, Job
 from translatio.project import Project, ProjectError, now
 
-STAGE = "output"
+STAGE = "production"
 TEXTS = ("reading", "study")
-SETTINGS = ("reference", "reflow", "tablet", "synopsis")
+SETTINGS = ("page_for_page", "reflow", "tablet", "parallel")
+# The settings' names until 2026-12; an order saved then is read with these.
+RENAMED = {"reference": "page_for_page", "synopsis": "parallel"}
 FILES = ("md", "pdf", "epub", "docx")
 OVERRUNS = ("extended", "extra")
 MARKS = ("margin", "inline")
 # Settings that keep the original's pages, and so need its PDF.
-PAGED = ("reference", "tablet", "synopsis")
+PAGED = ("page_for_page", "tablet", "parallel")
 
 # What a file's name says of it, in the language of the interface.
 LABELS = {
-    "en": {"reading": "reading version", "study": "study version", "reference": "reference",
-           "reflow": "reflow", "tablet": "tablet", "synopsis": "synopsis", "master": "master"},
-    "de": {"reading": "Lesefassung", "study": "Studienfassung", "reference": "Referenz",
-           "reflow": "Fließsatz", "tablet": "Tablet", "synopsis": "Synopse", "master": "Master"},
+    "en": {"reading": "reading edition", "study": "study edition", "page_for_page": "page for page",
+           "reflow": "reflow", "tablet": "tablet", "parallel": "parallel text", "master": "master"},
+    "de": {"reading": "Leseausgabe", "study": "Studienausgabe", "page_for_page": "seitengetreu",
+           "reflow": "Neuumbruch", "tablet": "Tablet", "parallel": "Synopse", "master": "Master"},
 }
 
 _BLOCK = re.compile(r"\A---\n(.*?)\n---\n", re.S)
@@ -119,7 +122,7 @@ def prepared(p: Project, text: str, title: str) -> str:
     if d.get("year"):
         extra["year"] = d["year"]
     extra.update(published_in(d.get("published_in") or ""))
-    library, book = settings.calibre_library(), d["source"].get("calibre_id")
+    library, book = settings.calibre_library(), d["original"].get("calibre_id")
     if library and book:
         try:
             extra = {**calibre.details(library, book), **extra}
@@ -190,7 +193,7 @@ def _original_title(p: Project, text: str) -> str:
 def enrichments(text: str) -> int:
     """How many enrichments the text carries: translations of passages in
     third languages, and the corrigenda and addenda its header declares."""
-    from scriptor.typeset.additions import LABELS as KNOWN
+    from scriptor.typeset.enrichments import LABELS as KNOWN
     fields, body = _fields(text)
     declared = [s.strip() for s in _value(fields, "enrichments").split(";") if s.strip()]
     labels = "|".join(re.escape(lb.rstrip(":")) for lb in (*KNOWN, *declared))
@@ -205,8 +208,8 @@ def _dir(p: Project) -> Path:
     return d
 
 
-def source_is_pdf(p: Project) -> bool:
-    return p.source_path.suffix.lower() == ".pdf" and p.source_path.is_file()
+def original_is_pdf(p: Project) -> bool:
+    return p.original_path.suffix.lower() == ".pdf" and p.original_path.is_file()
 
 
 def default_order(p: Project) -> dict:
@@ -221,6 +224,8 @@ def default_order(p: Project) -> dict:
 def order(p: Project) -> dict:
     path = p.dir / STAGE / "order.json"
     saved = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    if "settings" in saved:
+        saved["settings"] = [RENAMED.get(x, x) for x in saved["settings"]]
     return {**default_order(p), **saved}
 
 
@@ -269,7 +274,7 @@ def plan(p: Project, o: dict, lang: str = "en") -> list[dict]:
     _, text = translation(p)
     surname = _surname(p.data.get("author") or "")
     base = base_name(p, o, text)
-    # Where the text carries no enrichments, both versions are the same text:
+    # Where the text carries no enrichments, both editions are the same text:
     # it is made once, and its name does not say which.
     texts = o["texts"] if enrichments(text) else o["texts"][:1]
     named = len(texts) > 1 or bool(enrichments(text))
@@ -284,7 +289,7 @@ def plan(p: Project, o: dict, lang: str = "en") -> list[dict]:
             continue
         for tx in texts:
             for st in (o["settings"] if kind == "pdf" else [None]):
-                if st in PAGED and not source_is_pdf(p):
+                if st in PAGED and not original_is_pdf(p):
                     continue
                 parts = [lab[tx]] if named else []
                 if st:
@@ -304,8 +309,8 @@ def _command(item: dict, src: Path, dest: Path, p: Project, o: dict) -> list[str
             cmd += ["--flow", "--marks", o["marks"]]
         elif st == "tablet":
             cmd += ["--profile", "tablet"]
-        elif st == "synopsis":
-            cmd += ["--profile", "synopse", "--original", str(p.source_path), "--overrun", o["overrun"]]
+        elif st == "parallel":
+            cmd += ["--profile", "parallel", "--original", str(p.original_path), "--overrun", o["overrun"]]
         return cmd
     return cmd + [item["kind"], str(src), "--out", str(dest), "--enrichments", mode]
 
@@ -361,7 +366,7 @@ def run(p: Project, job: Job, lang: str = "en") -> dict:
         done.append({**item, "path": str(dest), "version": version, "made": now(),
                      "bytes": dest.stat().st_size})
     _record(p, done)
-    p.log("output", made=[d["name"] for d in done], failed=[f["name"] for f in failed],
+    p.log("production", made=[d["name"] for d in done], failed=[f["name"] for f in failed],
           version=version, folder=str(folder))
     return {"made": [d["name"] for d in done], "failed": failed, "folder": str(folder)}
 
