@@ -108,6 +108,15 @@ the second is the *parallel text (PDF)*, *Synopse (PDF)*.
 | `epub` | EPUB | EPUB | runs on; the original's pages in its page list, the notes as pop-ups (`scriptor epub`) |
 | `docx` | Word | Word | runs on, with real footnotes and the original's pages as bookmarks; for further editing (`scriptor docx`) |
 
+### Output folder
+
+| Code | English | Deutsch | Meaning |
+|---|---|---|---|
+| `output_dir` | output folder | Zielordner | where production delivers the files it makes; unless chosen in the settings, `Output` in the projects folder |
+
+Since stage 5 is *production*, *output* names no stage, only this folder. The German keeps
+*Ausgabe* for the editions, so the folder is the *Zielordner*.
+
 ## Enrichments
 
 How a setting treats the enrichments (Scriptor: `--enrichments`):
