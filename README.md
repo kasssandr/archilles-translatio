@@ -42,6 +42,13 @@ Archillator…** in stage 4 gives you both files, and the translation made there
 into stage 4, where it is checked paragraph by paragraph as if it had been made here (note
 references, page marks, note definitions, protected passages).
 
+Names and terms you decide in stage 3 can go into a **glossary** that outlives the project:
+when you close the stage, Translatio offers what is new or changed, and a later project that
+uses the glossary starts with those forms already set; the model then looks only for what is
+new. In stage 4 a hint marks a paragraph where a decided form is missing. Glossaries are kept
+in your settings, one per field if you like, and go in and out as CSV (also as a DeepL
+glossary).
+
 In production you order the translation on three axes: the reading or the study edition,
 how a PDF is set (page for page with the original, running on, for a tablet, or beside the
 original as a parallel text), and the files. Scriptor sets each of them; the colophon on the back

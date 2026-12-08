@@ -6,6 +6,7 @@ import { createEditor } from "./editor.js";
 
 const STAGES = ["intake", "master", "preparation", "translation", "production"];
 const PROVIDER_NAMES = { gemini: "Gemini", anthropic: "Anthropic", openai: "OpenAI-compatible" };
+const KINDS = ["person", "place", "people", "god", "work", "term", "other"];
 const main = document.getElementById("main");
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const keysFor = (s) => IS_MAC ? s.replace(/(Ctrl|Strg)\+/g, "⌘").replace(/Alt\+/g, "⌥") : s;
@@ -798,7 +799,10 @@ async function reviewView(p, stage) {
     const open = { errors: findings.filter((f) => f.level === "error").length,
       questions: notes.filter((n) => n.kind === "question" && n.status === "open").length,
       notes: notes.filter((n) => n.kind === "note" && n.status === "open").length };
-    closeStageDialog(p, stage, open, flush);
+    const go = () => closeStageDialog(p, stage, open, flush);
+    // stage 3: first offer what the project decided to a glossary
+    if (stage === "preparation" && plan && plan.names.some((n) => n.keep !== false)) return adoptDialog(go);
+    go();
   }
 
   // stage 4: start, continue or finish a translation run
@@ -924,6 +928,11 @@ async function reviewView(p, stage) {
   // stage 3: the decisions on third-language passages and names
   let plan = null;
   if (stage === "preparation") { try { plan = await api.get(`/api/projects/${pid}/preparation/plan`); } catch (e) { fail(e); } }
+  let glossList = [];
+  async function loadGlossaries() {
+    try { glossList = await api.get(`/api/glossaries?tgt=${encodeURIComponent(p.target_lang || "")}`); } catch (e) { glossList = []; }
+  }
+  if (stage === "preparation") await loadGlossaries();
   let planTimer = null;
   function savePlan() {
     clearTimeout(planTimer);
@@ -971,6 +980,109 @@ async function reviewView(p, stage) {
     } catch (e) { fail(e); }
   }
 
+  // glossaries: decisions on names beyond the project
+  function newGlossaryDialog(then) {
+    const name = h("input", { placeholder: t("gl_new_name"), style: "width:100%" });
+    modal((close) => h("div", {}, h("h2", {}, t("gl_new")), name,
+      h("div", { class: "actions" },
+        h("button", { class: "primary", onclick: async () => {
+          if (!name.value.trim()) return name.focus();
+          try {
+            const g = await api.post("/api/glossaries", { name: name.value.trim(), tgt: p.target_lang || "" });
+            close(); await loadGlossaries(); then(g);
+          } catch (e) { fail(e); }
+        } }, t("save")),
+        h("button", { onclick: close }, t("cancel")))));
+    setTimeout(() => name.focus(), 0);
+  }
+
+  async function chooseGlossaries(ids) {
+    try {
+      await flushPlan();
+      const r = await api.put(`/api/projects/${pid}/preparation/glossaries`, { ids });
+      plan = { ...plan, ...r.plan, glossaries: ids };
+      if (r.seeded) toast(t("gl_seeded", { n: r.seeded }));
+      renderTab();
+    } catch (e) { fail(e); }
+  }
+
+  async function seedAgain() {
+    try {
+      await flushPlan();
+      const r = await api.post(`/api/projects/${pid}/preparation/glossaries/seed`);
+      plan = { ...plan, ...r.plan };
+      toast(t("gl_seeded", { n: r.seeded }));
+      renderTab();
+    } catch (e) { fail(e); }
+  }
+
+  // What the project decided, offered to a glossary. A changed form is not
+  // ticked: the glossary holds earlier decisions, the project may be the exception.
+  async function adoptDialog(then) {
+    await flushPlan();
+    let gid = (plan.glossaries || []).find((g) => glossList.some((x) => x.id === g)) || (glossList[0] && glossList[0].id) || "";
+    const list = h("div", { class: "adopt-list" });
+    const newName = h("input", { placeholder: t("gl_new_name"), style: "width:100%" });
+    const sel = h("select", {}, glossList.map((g) => h("option", { value: g.id, selected: g.id === gid }, g.name)),
+      h("option", { value: "", selected: !gid }, t("gl_new")));
+    const boxes = new Map();
+    async function fill() {
+      list.innerHTML = ""; boxes.clear();
+      newName.hidden = !!gid;
+      let items;
+      if (gid) { try { items = (await api.get(`/api/projects/${pid}/preparation/glossaries/${gid}/harvest`)).items; } catch (e) { return fail(e); } }
+      else items = plan.names.filter((n) => n.keep !== false && n.form).map((n) => ({ name: n.id, action: "new", form: n.form, variants: n.variants }));
+      if (!items.length) { list.append(h("p", { class: "muted" }, t("gl_nothing"))); return; }
+      for (const it of items) {
+        const cb = h("input", { type: "checkbox", checked: it.action !== "change" });
+        boxes.set(it.name, cb);
+        const what = it.action === "change" ? t("gl_act_change", { old: it.old_form }) : t("gl_act_" + it.action);
+        list.append(h("label", { class: "check adopt-item" }, cb, " ", h("strong", {}, it.form), " ",
+          h("span", { class: "small muted" }, `${it.variants.join(" / ")} · ${what}`)));
+      }
+    }
+    sel.onchange = () => { gid = sel.value; fill(); };
+    modal((close) => h("div", { class: "adopt" }, h("h2", {}, t("gl_adopt_title")), h("p", { class: "small" }, t("gl_adopt_body")),
+      h("div", { class: "form" }, h("label", {}, t("gl_target")), sel), newName, list,
+      h("div", { class: "actions" },
+        h("button", { class: "primary", onclick: async () => {
+          const names = [...boxes].filter(([, cb]) => cb.checked).map(([id]) => id);
+          try {
+            if (names.length) {
+              let target = gid;
+              if (!target) {
+                if (!newName.value.trim()) return newName.focus();
+                target = (await api.post("/api/glossaries", { name: newName.value.trim(), tgt: p.target_lang || "" })).id;
+              }
+              const r = await api.post(`/api/projects/${pid}/preparation/glossaries/${target}/adopt`, { names });
+              toast(t("gl_adopted", r));
+              plan = await api.get(`/api/projects/${pid}/preparation/plan`);
+              await loadGlossaries();
+            }
+            close(); renderTab();
+            if (then) then();
+          } catch (e) { fail(e); }
+        } }, t("gl_adopt_go")),
+        h("button", { onclick: () => { close(); if (then) then(); } }, then ? t("gl_skip") : t("cancel")))));
+    fill();
+  }
+
+  function renderGlossaries(box) {
+    box.append(h("h3", {}, t("glossaries")));
+    const ids = plan.glossaries || [];
+    if (!glossList.length) box.append(h("p", { class: "small muted" }, t("gl_none")));
+    for (const g of glossList) {
+      const cb = h("input", { type: "checkbox", checked: ids.includes(g.id),
+        onchange: () => chooseGlossaries(cb.checked ? [...ids, g.id] : ids.filter((x) => x !== g.id)) });
+      box.append(h("label", { class: "check" }, cb, " ", g.name, " ", h("span", { class: "small muted" }, t("gl_entries", { n: g.entries }))));
+    }
+    box.append(h("div", { class: "row gl-buttons" },
+      h("button", { class: "ghost small", onclick: () => newGlossaryDialog((g) => chooseGlossaries([...ids, g.id])) }, t("gl_new")),
+      ids.length ? h("button", { class: "ghost small", onclick: seedAgain }, t("gl_seed")) : null,
+      plan.names.length ? h("button", { class: "ghost small", onclick: () => adoptDialog(null) }, t("gl_adopt")) : null));
+    if (ids.length) box.append(h("p", { class: "small muted" }, t("gl_hint")));
+  }
+
   function renderPrep() {
     const box = h("div", { class: "prep" });
     if (!plan) return box;
@@ -1005,6 +1117,8 @@ async function reviewView(p, stage) {
         h("div", { class: "small muted" }, `[${plan.label}: …]`), ta));
     }
 
+    renderGlossaries(box);
+
     // names
     box.append(h("h3", {}, t("names")));
     if (!plan.names.length) box.append(h("p", { class: "small muted" }, t("no_names")));
@@ -1013,19 +1127,20 @@ async function reviewView(p, stage) {
       const keep = h("input", { type: "checkbox", checked: nm.keep !== false, onchange: () => { nm.keep = keep.checked; savePlan(); } });
       const form = h("input", { value: nm.form, title: nm.kind || "", oninput: () => { nm.form = form.value; nm.edited = true; savePlan(); } });
       box.append(h("div", { class: `name-group ${nm.keep === false ? "off" : ""}` },
-        h("div", { class: "name-head" }, keep, form),
+        h("div", { class: "name-head" }, keep, form, nm.glossary ? h("span", { class: "gl-mark", title: t("gl_from") }, "◆") : null),
         h("div", { class: "variants" }, nm.variants.map((v) =>
           h("span", { class: "variant", title: t("show_in_text"), onclick: () => reveal(v) }, v)))));
     }
     const newName = h("input", { placeholder: t("name_in_text") }), newForm = h("input", { placeholder: t("name_form") });
+    const newKind = h("select", { title: t("gl_kind") }, KINDS.map((k) => h("option", { value: k }, t("kind_" + k))));
     box.append(h("div", { class: "name-row" }, h("span", {}), newName, h("span", { class: "muted" }, "→"), newForm,
       h("button", { class: "small", onclick: () => {
         const v = newName.value.trim(), f = newForm.value.trim();
         if (!v || !f) return;
         const same = plan.names.find((n) => n.form.trim().toLowerCase() === f.toLowerCase());
         if (same) { if (!same.variants.includes(v)) same.variants.push(v); }
-        else plan.names.push({ id: Math.random().toString(16).slice(2, 10), variants: [v], form: f, kind: "", keep: true, edited: true });
-        savePlan(); renderTab(); } }, "+")));
+        else plan.names.push({ id: Math.random().toString(16).slice(2, 10), variants: [v], form: f, kind: newKind.value, keep: true, edited: true });
+        savePlan(); renderTab(); } }, "+"), newKind));
 
     // briefing
     box.append(h("h3", {}, t("briefing")));
@@ -1145,6 +1260,88 @@ function mdHtml(src) {
 
 // ----- settings --------------------------------------------------------------
 
+// ----- glossaries in the settings ---------------------------------------------
+
+function readCsv(then) {
+  const input = h("input", { type: "file", accept: ".csv,.tsv,.txt,text/csv", style: "display:none" });
+  input.addEventListener("change", async () => {
+    const f = input.files[0];
+    input.remove();
+    if (f) then(f.name.replace(/\.[^.]+$/, ""), await f.text());
+  });
+  document.body.append(input);
+  input.click();
+}
+
+async function glossaryCard() {
+  const card = h("div", { class: "card glossaries" });
+  async function render() {
+    card.innerHTML = "";
+    let list = [];
+    try { list = await api.get("/api/glossaries"); } catch (e) { fail(e); }
+    card.append(h("div", { class: "small muted" }, t("s_glossaries_hint")));
+    for (const g of list) {
+      const url = `/api/glossaries/${g.id}/export?format=`;
+      card.append(h("div", { class: "gl-row" },
+        h("div", {}, h("strong", {}, g.name), " ", h("span", { class: "small muted" }, [g.tgt, t("gl_entries", { n: g.entries })].filter(Boolean).join(" · "))),
+        h("div", { class: "row" },
+          h("button", { class: "small", onclick: () => editGlossary(g.id, render) }, t("gl_edit")),
+          h("button", { class: "small ghost", onclick: () => readCsv(async (_n, text) => {
+            try { toast(t("gl_imported", await api.post(`/api/glossaries/${g.id}/import`, { csv: text }))); render(); } catch (e) { fail(e); }
+          }) }, t("gl_import_into")),
+          h("a", { href: url + "csv", download: true, class: "small" }, `↓ ${t("gl_export")}`),
+          h("a", { href: url + "deepl", download: true, class: "small" }, `↓ ${t("gl_export_deepl")}`),
+          h("button", { class: "small ghost", title: t("delete"), onclick: () => modal((close) => h("div", {},
+            h("p", {}, t("gl_delete_q", { name: g.name })),
+            h("div", { class: "actions" },
+              h("button", { class: "primary", onclick: async () => { close(); try { await api.del(`/api/glossaries/${g.id}`); render(); } catch (e) { fail(e); } } }, t("delete")),
+              h("button", { onclick: close }, t("cancel"))))) }, "×"))));
+    }
+    card.append(h("div", { class: "row" }, h("button", { class: "small", onclick: () => readCsv((name, text) => {
+      const nm = h("input", { value: name, style: "width:100%" }), lg = h("input", { placeholder: "de", style: "width:6em" });
+      modal((close) => h("div", {}, h("h2", {}, t("gl_import")), h("div", { class: "form" }, h("label", {}, t("gl_target")), nm, h("label", {}, t("gl_lang")), lg),
+        h("div", { class: "actions" },
+          h("button", { class: "primary", onclick: async () => {
+            try { await api.post("/api/glossaries", { name: nm.value.trim() || name, tgt: lg.value.trim(), csv: text }); close(); render(); } catch (e) { fail(e); }
+          } }, t("save")),
+          h("button", { onclick: close }, t("cancel")))));
+    }) }, t("gl_import"))));
+  }
+  await render();
+  return card;
+}
+
+async function editGlossary(gid, after) {
+  let g;
+  try { g = await api.get(`/api/glossaries/${gid}`); } catch (e) { return fail(e); }
+  const name = h("input", { value: g.name, style: "width:100%" });
+  const rows = h("div", { class: "gl-entries" });
+  const entries = g.entries.map((e) => ({ ...e }));
+  function row(e) {
+    const form = h("input", { value: e.form, placeholder: t("gl_form"), oninput: () => { e.form = form.value; } });
+    const vars = h("input", { value: e.variants.join(" | "), placeholder: t("gl_variants"),
+      oninput: () => { e.variants = vars.value.split("|").map((v) => v.trim()).filter(Boolean); } });
+    const kind = h("select", { onchange: () => { e.kind = kind.value; } },
+      h("option", { value: "" }, "–"), KINDS.map((k) => h("option", { value: k, selected: e.kind === k }, t("kind_" + k))));
+    const note = h("input", { value: e.note || "", placeholder: t("gl_note"), title: e.project || "", oninput: () => { e.note = note.value; } });
+    const el = h("div", { class: "gl-entry" }, form, vars, kind, note,
+      h("button", { class: "ghost small", title: t("delete"), onclick: () => { entries.splice(entries.indexOf(e), 1); el.remove(); } }, "×"));
+    return el;
+  }
+  for (const e of entries) rows.append(row(e));
+  modal((close) => h("div", { class: "gl-edit" }, h("h2", {}, t("gl_edit")), name,
+    h("div", { class: "gl-entry head small muted" }, h("span", {}, t("gl_form")), h("span", {}, t("gl_variants")), h("span", {}, t("gl_kind")), h("span", {}, t("gl_note")), h("span", {})),
+    rows,
+    h("div", { class: "row" }, h("button", { class: "small", onclick: () => {
+      const e = { variants: [], form: "", kind: "", note: "" }; entries.push(e); const r = row(e); rows.append(r); r.querySelector("input").focus();
+    } }, t("gl_add"))),
+    h("div", { class: "actions" },
+      h("button", { class: "primary", onclick: async () => {
+        try { await api.put(`/api/glossaries/${gid}`, { name: name.value, entries }); close(); toast(t("saved")); after(); } catch (e) { fail(e); }
+      } }, t("save")),
+      h("button", { onclick: close }, t("cancel")))));
+}
+
 async function settingsView() {
   setTop(null);
   const s = await api.get("/api/settings");
@@ -1179,6 +1376,7 @@ async function settingsView() {
     h("h2", {}, t("s_providers")), h("div", { class: "card form" }, provRows),
     h("h2", {}, t("s_tasks")), h("div", { class: "card form" }, taskRows),
     h("h2", {}, t("s_prices")), h("div", { class: "card" }, prices, h("div", { class: "small muted" }, t("prices_hint"))),
+    h("h2", {}, t("s_glossaries")), await glossaryCard(),
     h("div", { class: "actions" }, h("button", { class: "primary", onclick: async () => {
       const providers = {};
       for (const pv of Object.keys(keys)) { providers[pv] = {}; if (keys[pv].value) providers[pv].api_key = keys[pv].value; if (bases[pv]) providers[pv].base_url = bases[pv].value; }

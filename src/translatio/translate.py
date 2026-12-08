@@ -368,10 +368,12 @@ def assemble(project: Project, fill_with_source: bool = False, label: str = "", 
 
 def findings(project: Project, text: str) -> list[dict]:
     """The translation against its source text, paragraph by paragraph, as it
-    stands now: notes, page marks, note definitions."""
+    stands now: notes, page marks, note definitions; and, as hints, names and
+    terms not in the form stage 3 decided."""
     run_ = load_run(project)
     if not run_:
         return []
+    names = _decided_names(project)
     srcs = [x["src"] for x in run_["segments"]]
     _, pars = split(text)
     if len(pars) != len(srcs):
@@ -384,7 +386,35 @@ def findings(project: Project, text: str) -> list[dict]:
         for it in issues(src, par):
             out.append({"id": sha(f"{it['code']}|{par[:60]}")[:10], "level": "error", "code": it["code"],
                         "start": max(at, 0), "end": max(at, 0) + len(par), "params": it["params"]})
+        for it in name_issues(names, src, par):
+            out.append({"id": sha(f"tr_name|{it['name']}|{par[:60]}")[:10], "level": "hint", "code": "tr_name",
+                        "start": max(at, 0), "end": max(at, 0) + len(par), "params": it})
     return out
+
+
+def _decided_names(project: Project) -> list[dict]:
+    plan = preparation.load_plan(project)
+    return [n for n in plan["names"] if n.get("keep", True) and n.get("form") and n.get("variants")]
+
+
+def name_issues(names: list[dict], source: str, out: str) -> list[dict]:
+    """Names and terms the source paragraph has outside its protected passages,
+    for which the translation lacks the decided form. A hint: an inflected form
+    is found by its stem, a reference the source did not protect may rightly
+    keep the printed spelling."""
+    body = re.sub(r"<dnt>.*?</dnt>", " ", source, flags=re.S)
+    low = out.casefold()
+    found = []
+    for n in names:
+        hit = next((v for v in n["variants"] if v != n["form"]
+                    and re.search(r"(?<!\w)" + re.escape(v) + r"(?!\w)", body)), None)
+        if not hit:
+            continue
+        form = n["form"].casefold()
+        stem = form[:max(4, len(form) - 2)] if len(form) > 5 else form
+        if stem not in low:
+            found.append({"name": hit, "form": n["form"]})
+    return found
 
 
 # ----- one paragraph: the parallel view, a new translation, a version from outside

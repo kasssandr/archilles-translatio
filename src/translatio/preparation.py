@@ -24,7 +24,7 @@ import json
 import re
 import uuid
 
-from translatio import models, settings
+from translatio import glossary, models, settings
 from translatio.jobs import Job
 from translatio.project import Project, ProjectError, now
 
@@ -70,6 +70,39 @@ def save_plan(project: Project, plan: dict) -> dict:
     with project.lock:
         _plan_path(project).write_text(json.dumps(merged, indent=1, ensure_ascii=False), encoding="utf-8")
     return merged
+
+
+# ----- the glossaries the project uses ----------------------------------------
+
+def glossaries(project: Project) -> list[str]:
+    return list(project.data.get("glossaries") or [])
+
+
+def set_glossaries(project: Project, ids: list[str]) -> dict:
+    """Choose the glossaries; their entries go into the plan at once."""
+    with project.lock:
+        project.data["glossaries"] = [str(i) for i in ids]
+        project.save()
+    return seed_glossaries(project)
+
+
+def seed_glossaries(project: Project) -> dict:
+    plan = load_plan(project)
+    text = project.working_text(STAGE) or ""
+    n = glossary.seed(plan, text, glossaries(project))
+    plan = save_plan(project, plan)
+    return {"seeded": n, "plan": plan}
+
+
+def adopt_into_glossary(project: Project, gid: str, name_ids: list[str]) -> dict:
+    plan = load_plan(project)
+    counts = glossary.adopt(plan, gid, name_ids, project.data.get("title", ""))
+    save_plan(project, plan)
+    if gid not in glossaries(project):
+        with project.lock:
+            project.data["glossaries"] = glossaries(project) + [gid]
+            project.save()
+    return counts
 
 
 def wanted(plan: dict, passage: dict) -> bool:
@@ -209,6 +242,7 @@ def scan(project: Project, job: Job) -> dict:
     tgt = _lang_name(project.data.get("target_lang"))
     system = SCAN.format(src=src, tgt=tgt)
     plan = load_plan(project)
+    glossary.seed(plan, text, glossaries(project))      # decided before: not searched again
     known_q = {p["quote"] for p in plan["passages"]}
     known_n = {v for n in plan["names"] for v in n["variants"]}
     found_p = found_n = 0
@@ -408,13 +442,19 @@ def briefing(project: Project, plan: dict | None = None) -> str:
              f"6. A passage in a third language is protected with <dnt> and may be followed by",
              f"   its translation in square brackets, [{lab}: …], protected as well. Keep both",
              "   exactly where they stand; do not translate the passage a second time."]
-    names = [n for n in plan["names"] if n.get("keep", True) and n.get("form")]
+    kept = [n for n in plan["names"] if n.get("keep", True) and n.get("form")]
+    names = [n for n in kept if n.get("kind") != "term"]
+    terms = [n for n in kept if n.get("kind") == "term"]
     if names:
         parts += ["", f"7. In the running text and the notes' prose, write these names in the form",
                   f"   usual in {tgt}. Never change a name inside a bibliographic reference or",
                   "   inside <dnt>…</dnt>; there it stays as printed:"]
         parts += ["   Titles before a name (Rabbi, R., Rabban, King, Saint) stay as the text has them."]
         parts += [f"   {' / '.join(n['variants'])} -> {n['form']}" for n in names if n.get("variants")]
+    if terms:
+        parts += ["", f"{8 if names else 7}. Render these technical terms in {tgt} as given, in the running text",
+                  "   and the notes' prose; never inside <dnt>…</dnt>:"]
+        parts += [f"   {' / '.join(n['variants'])} -> {n['form']}" for n in terms if n.get("variants")]
     if plan.get("extra", "").strip():
         parts += ["", "Further instructions:", plan["extra"].strip()]
     return "\n".join(parts) + "\n"

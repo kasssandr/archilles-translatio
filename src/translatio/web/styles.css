@@ -238,6 +238,22 @@ h2 { font-size: 15px; font-weight: 600; margin: 24px 0 10px; }
 .prep .passage.off .quote, .prep .passage.off textarea { opacity: .5; }
 .prep textarea { width: 100%; font: inherit; font-size: 13px; }
 .prep .name-row { display: grid; grid-template-columns: 18px minmax(0, 1fr) 14px minmax(0, 1fr) auto; gap: 6px; align-items: center; margin: 3px 0; }
+.prep .name-row select { grid-column: 2 / 5; padding: 2px 4px; }
+.prep .gl-buttons { flex-wrap: wrap; }
+.prep .gl-buttons button { white-space: nowrap; }
+.prep .gl-mark { color: var(--muted); font-size: 11px; cursor: default; }
+.adopt-list { max-height: 50vh; overflow: auto; margin: 10px 0; }
+.adopt-item { display: flex; align-items: baseline; gap: 6px; padding: 2px 0; }
+.adopt input:not([type]) { margin-top: 6px; }
+.glossaries .gl-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid var(--line); }
+.glossaries .gl-row:first-of-type { border-top: 0; }
+.modal:has(.gl-edit) { width: min(1040px, 96vw); }
+.gl-edit > input { width: 100%; }
+.glossaries .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.gl-entries { max-height: 55vh; overflow: auto; margin: 4px 0 8px; }
+.gl-entry { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 2fr) 8em minmax(0, 1.2fr) 24px; gap: 6px; align-items: center; margin: 3px 0; }
+.gl-entry input { width: 100%; padding: 2px 6px; }
+.gl-entry.head { margin-top: 10px; }
 .prep .name-row .name { cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prep .name-row input:not([type]) { width: 100%; padding: 2px 6px; }
 .prep .apply-bar { position: sticky; bottom: -8px; background: var(--panel); padding: 10px 0 8px; margin-top: 12px; border-top: 1px solid var(--line); }

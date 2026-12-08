@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from translatio import __version__, anchors, archillator, calibre, checks, correction, diffing, jobs, pages, pipeline, preparation, production, readers, settings, translate
+from translatio import __version__, anchors, archillator, calibre, checks, correction, diffing, glossary, jobs, pages, pipeline, preparation, production, readers, settings, translate
 from translatio.project import STAGES, VERSIONED, Project, ProjectError
 
 WEB = Path(__file__).parent / "web"
@@ -64,6 +64,12 @@ async def _local_only(request: Request, call_next):
 async def _project_error(_req: Request, exc: ProjectError):
     from fastapi.responses import JSONResponse
     return JSONResponse({"detail": str(exc)}, status_code=409)
+
+
+@app.exception_handler(glossary.GlossaryError)
+async def _glossary_error(_req: Request, exc: glossary.GlossaryError):
+    from fastapi.responses import JSONResponse
+    return JSONResponse({"detail": str(exc)}, status_code=404 if str(exc).startswith("no glossary") else 400)
 
 
 def _disposition(kind: str, name: str) -> str:
@@ -446,7 +452,8 @@ def preparation_prepare(pid: str):
 def preparation_plan(pid: str):
     p = _project(pid)
     return {**preparation.load_plan(p), "master_moved": preparation.master_moved(p),
-            "label": preparation.label_for(p.data.get("target_lang", ""))}
+            "label": preparation.label_for(p.data.get("target_lang", "")),
+            "glossaries": preparation.glossaries(p)}
 
 
 @app.put("/api/projects/{pid}/preparation/plan")
@@ -493,6 +500,92 @@ def preparation_export(pid: str, file: str = "source_text"):
         raise HTTPException(400, str(e))
     name = ex[f"{file}_name"]
     return Response(ex[file], media_type="text/markdown; charset=utf-8" if file == "source_text" else "text/plain; charset=utf-8",
+                    headers={"Content-Disposition": _disposition("attachment", name)})
+
+
+class GlossaryChoice(BaseModel):
+    ids: list[str] = []
+
+
+@app.put("/api/projects/{pid}/preparation/glossaries")
+def preparation_glossaries(pid: str, body: GlossaryChoice):
+    """Choose the project's glossaries; their entries go into the names at once."""
+    return preparation.set_glossaries(_project(pid), body.ids)
+
+
+@app.post("/api/projects/{pid}/preparation/glossaries/seed")
+def preparation_glossaries_seed(pid: str):
+    return preparation.seed_glossaries(_project(pid))
+
+
+@app.get("/api/projects/{pid}/preparation/glossaries/{gid}/harvest")
+def preparation_glossary_harvest(pid: str, gid: str):
+    """What the project's names would add to or change in a glossary."""
+    return {"items": glossary.harvest(preparation.load_plan(_project(pid)), gid)}
+
+
+class Adopt(BaseModel):
+    names: list[str] = []
+
+
+@app.post("/api/projects/{pid}/preparation/glossaries/{gid}/adopt")
+def preparation_glossary_adopt(pid: str, gid: str, body: Adopt):
+    return preparation.adopt_into_glossary(_project(pid), gid, body.names)
+
+
+# ----- glossaries ------------------------------------------------------------
+
+@app.get("/api/glossaries")
+def glossaries_list(tgt: str | None = None):
+    return glossary.list_all(tgt)
+
+
+class NewGlossary(BaseModel):
+    name: str
+    tgt: str = ""
+    csv: str = ""
+
+
+@app.post("/api/glossaries")
+def glossaries_create(body: NewGlossary):
+    return glossary.summary(glossary.create(body.name, body.tgt, glossary.parse_csv(body.csv) if body.csv else None))
+
+
+@app.get("/api/glossaries/{gid}")
+def glossaries_get(gid: str):
+    return glossary.load(gid)
+
+
+@app.put("/api/glossaries/{gid}")
+def glossaries_put(gid: str, body: dict):
+    return glossary.update(gid, body)
+
+
+@app.delete("/api/glossaries/{gid}")
+def glossaries_delete(gid: str):
+    glossary.delete(gid)
+    return {"ok": True}
+
+
+class CsvIn(BaseModel):
+    csv: str
+
+
+@app.post("/api/glossaries/{gid}/import")
+def glossaries_import(gid: str, body: CsvIn):
+    return glossary.import_csv(gid, body.csv)
+
+
+@app.get("/api/glossaries/{gid}/export")
+def glossaries_export(gid: str, format: str = "csv"):
+    from fastapi.responses import Response
+    if format not in ("csv", "deepl"):
+        raise HTTPException(400, "format is csv or deepl")
+    g = glossary.load(gid)
+    text = glossary.export_csv(gid) if format == "csv" else glossary.export_deepl(gid)
+    ext = "csv" if format == "csv" else "tsv"
+    name = f"{g['name']}{' (DeepL)' if format == 'deepl' else ''}.{ext}"
+    return Response(text, media_type=f"text/{'csv' if ext == 'csv' else 'tab-separated-values'}; charset=utf-8",
                     headers={"Content-Disposition": _disposition("attachment", name)})
 
 
