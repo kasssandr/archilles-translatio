@@ -424,7 +424,7 @@ async function reviewView(p, stage) {
   // The type of the text: size, leading, the gap between paragraphs and the
   // measure, so that paragraphs run about as high as in the original. Kept per
   // book, since every book is set differently.
-  const TYPE0 = { fs: 15, lh: 1.6, gap: 1, indent: 0, w: null };
+  const TYPE0 = { fs: 15, lh: 1.6, gap: 1, indent: 0, w: null, spell: false };
   const typeKey = `type.${pid}`;
   let type = { ...TYPE0, ...pref(typeKey, {}) };
   const edge = h("div", { class: "text-edge", title: t("type_edge"), role: "separator", "aria-orientation": "vertical" });
@@ -440,6 +440,7 @@ async function reviewView(p, stage) {
     grid.style.setProperty("--ed-indent", `${type.indent}em`);
     grid.style.setProperty("--ed-w", type.w ? `${type.w}px` : "46em");
     if (store) keep(typeKey, type);
+    ed.setSpell(type.spell, stage === "translation" ? p.target_lang : p.source_lang);
     ed.view.requestMeasure();
     requestAnimationFrame(placeEdge);
     if (typeBox) syncTypeBox();
@@ -474,9 +475,11 @@ async function reviewView(p, stage) {
       applyType();
     } }));
   const typeW = h("span", { class: "muted" });
+  const spellBox = h("input", { type: "checkbox", onchange: () => { type.spell = spellBox.checked; applyType(); } });
   function syncTypeBox() {
     for (const k of ["fs", "lh", "gap", "indent"]) if (document.activeElement !== typeIn[k]) typeIn[k].value = type[k];
     typeW.textContent = type.w ? `${type.w} px` : t("type_w_auto");
+    spellBox.checked = !!type.spell;
   }
   typeBox = h("div", { class: "type-box", hidden: true },
     h("label", {}, t("type_fs")), num("fs", 10, 28, 0.5),
@@ -485,6 +488,8 @@ async function reviewView(p, stage) {
     h("label", {}, t("type_indent")), num("indent", 0, 4, 0.25),
     h("label", {}, t("type_w")), typeW,
     h("div", { class: "small muted hint" }, t("type_w_hint")),
+    h("label", { class: "check spell", title: t("type_spell_hint") }, spellBox, " ", t("type_spell")),
+    h("div", { class: "small muted hint" }, t("type_spell_hint")),
     h("div", { class: "actions" }, h("button", { class: "small", onclick: () => { type = { ...TYPE0 }; applyType(); resync(); } }, t("type_reset"))));
   const typeBtn = h("button", { class: "type-btn", title: t("type_title"), "aria-label": t("type_title"),
     onclick: (e) => { e.stopPropagation(); typeBox.hidden = !typeBox.hidden; } }, "Aa");

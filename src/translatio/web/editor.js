@@ -1,7 +1,7 @@
 // The master editor: plain Markdown underneath, the marks made legible on top,
 // findings and notes as underlines with a bubble at their end.
 import {
-  EditorState, EditorSelection, StateField, StateEffect, RangeSetBuilder, EditorView, Decoration, ViewPlugin,
+  EditorState, EditorSelection, StateField, StateEffect, RangeSetBuilder, EditorView, Decoration, ViewPlugin, Compartment,
   WidgetType, keymap, drawSelection, hoverTooltip, defaultKeymap, history, historyKeymap,
   search, searchKeymap, highlightSelectionMatches,
 } from "./vendor/codemirror.js";
@@ -229,6 +229,7 @@ const markupKeys = [
 // ----- the editor ------------------------------------------------------------
 
 export function createEditor(parent, { doc = "", onChange, onBubble, onScroll, onNote } = {}) {
+  const spell = new Compartment();   // the browser's spelling check, off unless asked for
   const view = new EditorView({
     parent,
     state: EditorState.create({
@@ -241,6 +242,7 @@ export function createEditor(parent, { doc = "", onChange, onBubble, onScroll, o
           ...defaultKeymap, ...historyKeymap, ...searchKeymap]),
         EditorView.lineWrapping, EditorView.perLineTextDirection.of(true),
         syntaxPlugin, itemsField, flashField, tips,
+        spell.of(EditorView.contentAttributes.of({ spellcheck: "false" })),
         EditorView.updateListener.of((u) => { if (u.docChanged && onChange) onChange(u); }),
         EditorView.domEventHandlers({
           mousedown(ev) {
@@ -264,6 +266,10 @@ export function createEditor(parent, { doc = "", onChange, onBubble, onScroll, o
       view.dispatch({ changes: { from, to, insert: text }, userEvent: "input" });
     },
     setItems(items) { view.dispatch({ effects: setItems.of(items) }); },
+    setSpell(on, lang) {
+      view.dispatch({ effects: spell.reconfigure(EditorView.contentAttributes.of(on
+        ? { spellcheck: "true", lang: lang || "", autocorrect: "off", autocapitalize: "off" } : { spellcheck: "false" })) });
+    },
     selection() { const r = view.state.selection.main; return { from: r.from, to: r.to }; },
     reveal(from, to = from) {
       view.dispatch({ selection: { anchor: from }, effects: [EditorView.scrollIntoView(from, { y: "center" }),
