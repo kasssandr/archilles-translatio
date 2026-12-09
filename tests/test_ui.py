@@ -95,6 +95,64 @@ def test_review_note_and_proposal(server, client, env, engine):
 
 
 @pytest.mark.parametrize("engine", ENGINES)
+def test_type_of_the_text_is_set_and_kept_per_book(server, client, env, engine):
+    pdf = make_pdf(env / "s.pdf")
+    pid = client.post("/api/projects", files={"file": ("Sample.pdf", pdf.read_bytes())},
+                      data={"meta": "{}"}).json()["id"]
+    wait(client, client.post(f"/api/projects/{pid}/scriptor").json()["id"])
+    metrics = """() => {
+        const c = document.querySelector('.cm-content'), line = c.querySelector('.cm-line:not(.t-gap):not(.t-front)'),
+              gap = c.querySelector('.cm-line.t-gap'), edge = document.querySelector('.text-edge');
+        return { fs: parseFloat(getComputedStyle(c).fontSize), lh: parseFloat(getComputedStyle(line).lineHeight),
+                 gap: gap.getBoundingClientRect().height, w: c.getBoundingClientRect().width,
+                 right: c.getBoundingClientRect().right, edge: edge.getBoundingClientRect().left + 4 }; }"""
+
+    with pw_api.sync_playwright() as pw:
+        try:
+            browser = getattr(pw, engine).launch()
+        except Exception as e:
+            pytest.skip(f"{engine} not available: {e}")
+        page = browser.new_page(viewport={"width": 1500, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("localStorage.setItem('translatio.lang','en'); localStorage.setItem('translatio.side','false')")
+        page.goto(f"{server}/#/p/{pid}/master")
+        page.wait_for_selector(".cm-content .t-gap")
+        m = page.evaluate(metrics)
+        assert m["fs"] == 15 and abs(m["gap"] - m["lh"]) < 1.5          # standard: a blank line is a full line
+        assert abs(m["edge"] - m["right"]) < 3                         # the edge sits at the text's right edge
+
+        page.get_by_role("button", name="Type: size, leading, paragraph gap, width of the text").click()
+        box = page.locator(".type-box")
+        box.locator("input").nth(0).fill("18")
+        box.locator("input").nth(1).fill("2")
+        box.locator("input").nth(2).fill("0.25")
+        page.wait_for_function("() => parseFloat(getComputedStyle(document.querySelector('.cm-content')).fontSize) === 18")
+        page.wait_for_timeout(200)
+        m = page.evaluate(metrics)
+        assert m["lh"] == 36 and abs(m["gap"] - 9) < 1.5
+        page.mouse.click(5, 880)                                         # a click elsewhere closes the box
+        assert box.is_hidden()
+
+        # the edge drawn in: the text narrows to where it is let go
+        start = m["edge"]
+        page.mouse.move(start, 400); page.mouse.down(); page.mouse.move(start - 150, 400, steps=6); page.mouse.up()
+        page.wait_for_timeout(200)
+        m2 = page.evaluate(metrics)
+        assert abs((m["w"] - m2["w"]) - 150) < 6 and abs(m2["edge"] - m2["right"]) < 3
+
+        # kept for this book: back after a reload
+        page.reload(); page.wait_for_selector(".cm-content .t-gap"); page.wait_for_timeout(200)
+        m3 = page.evaluate(metrics)
+        assert m3["fs"] == 18 and abs(m3["w"] - m2["w"]) < 2
+        # a double-click on the edge gives the standard width back
+        page.locator(".text-edge").dblclick(); page.wait_for_timeout(200)
+        assert abs(page.evaluate(metrics)["w"] - m["w"]) < 2
+        browser.close()
+        assert errors == []
+
+
+@pytest.mark.parametrize("engine", ENGINES)
 def test_typing_zoom_divider_and_hiding(server, client, env, engine):
     pdf = make_pdf(env / "s.pdf")
     pid = client.post("/api/projects", files={"file": ("Sample.pdf", pdf.read_bytes())},
