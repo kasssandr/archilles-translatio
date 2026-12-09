@@ -165,6 +165,14 @@ def test_type_of_the_text_is_set_and_kept_per_book(server, client, env, engine):
         indented = [txt for txt, ind in indents if ind != "0px"]
         assert indented == ["Second parag", "Third paragr"], indents
         assert dict(indents)["Second parag"] == "18px"                 # 1 em of 18 px
+
+        # the browser's spelling check: off, then on for this book
+        attr = "() => document.querySelector('.cm-content').getAttribute('spellcheck')"
+        assert page.evaluate(attr) == "false"
+        page.locator(".type-box .spell input").check()
+        page.wait_for_function(f"() => ({attr})() === 'true'")
+        page.reload(); page.wait_for_selector(".cm-content")
+        assert page.evaluate(attr) == "true"
         browser.close()
         assert errors == []
 

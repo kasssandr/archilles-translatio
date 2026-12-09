@@ -96,6 +96,8 @@ const S = {
     type_gap: "Gap between paragraphs (lines)", type_indent: "First-line indent (em)", type_w: "Width of the text", type_w_auto: "standard",
     type_w_hint: "The width: drag the thin line at the right edge of the text; a double-click there sets it back. Kept for this book.",
     type_reset: "Back to standard", type_edge: "Drag: the width of the text. Double-click: back to standard.",
+    more_like: "(and {n} more like it)",
+    type_spell: "Spelling check of the browser", type_spell_hint: "In the language of the text. It knows today's spelling only, so old orthography and quotations in other languages are underlined too. The browser needs the language's dictionary (in its settings).",
     glossaries: "Glossaries", gl_none: "No glossary for this target language yet. One is made when you close this stage, or here:",
     gl_new: "New glossary …", gl_new_name: "Name of the new glossary (e.g. the field)", gl_seed: "Take from the glossaries again",
     gl_seeded: "{n} names set from the glossaries", gl_from: "from the glossary", gl_hint: "Names from a chosen glossary are set at once; the model's search leaves them alone.",
@@ -248,6 +250,8 @@ const S = {
     type_gap: "Absatzabstand (in Zeilen)", type_indent: "Einzug erste Zeile (Geviert)", type_w: "Textbreite", type_w_auto: "Standard",
     type_w_hint: "Die Breite: die dünne Linie am rechten Textrand ziehen; Doppelklick dort setzt sie zurück. Gilt für dieses Buch.",
     type_reset: "Zurück zum Standard", type_edge: "Ziehen: Breite des Textes. Doppelklick: zurück zum Standard.",
+    more_like: "(und {n} weitere dieser Art)",
+    type_spell: "Rechtschreibprüfung des Browsers", type_spell_hint: "In der Sprache des Textes. Sie kennt nur heutige Rechtschreibung; alte Schreibweisen und Zitate in anderen Sprachen werden ebenfalls unterstrichen. Der Browser braucht das Wörterbuch der Sprache (in seinen Einstellungen).",
     glossaries: "Glossare", gl_none: "Noch kein Glossar für diese Zielsprache. Eines entsteht beim Abschluss dieser Stufe oder hier:",
     gl_new: "Neues Glossar …", gl_new_name: "Name des neuen Glossars (etwa das Fachgebiet)", gl_seed: "Erneut aus den Glossaren übernehmen",
     gl_seeded: "{n} Namen aus den Glossaren gesetzt", gl_from: "aus dem Glossar", gl_hint: "Namen aus einem gewählten Glossar sind sofort gesetzt; die Suche des Modells lässt sie in Ruhe.",
@@ -320,6 +324,11 @@ const F = {
     list_indent: "List indent not a multiple of 4", short_line: "Short stray line “{line}”",
     date_stamp: "Date stamp?", shelfmark: "Shelfmark?", long_number: "Long digit run (accession number?)",
     signature: "Printer's signature (journal and volume)?",
+    mixed_script: "Letters of another script in “{word}”: {chars}", digit_in_word: "Digit inside a word: “{word}”",
+    odd_char: "Odd character: {char} ({uni})", hyphen_rest: "Hyphen left from a line end: “{text}”",
+    space_missing: "No space after “{mark}”", space_before: "Space before “{mark}”", double_space: "Double space",
+    unpaired: "{char} without its partner in this paragraph", quote_straight: "Straight quotation mark among typographic ones",
+    range_hyphen: "Hyphen in a range ({text}); elsewhere the text sets an en dash",
   },
   de: {
     no_front_matter: "Kein YAML-Kopf", front_missing: "YAML-Kopf ohne „{key}“",
@@ -332,6 +341,11 @@ const F = {
     list_indent: "Listeneinzug nicht durch 4 teilbar", short_line: "Verwaiste Kurzzeile „{line}“",
     date_stamp: "Datumsstempel?", shelfmark: "Bibliothekssignatur?", long_number: "Lange Ziffernfolge (Zugangsnummer?)",
     signature: "Bogensignatur (Zeitschrift und Band)?",
+    mixed_script: "Buchstaben einer anderen Schrift in „{word}“: {chars}", digit_in_word: "Ziffer im Wort: „{word}“",
+    odd_char: "Auffälliges Zeichen: {char} ({uni})", hyphen_rest: "Trennstrich vom Zeilenende übrig: „{text}“",
+    space_missing: "Kein Leerzeichen nach „{mark}“", space_before: "Leerzeichen vor „{mark}“", double_space: "Doppeltes Leerzeichen",
+    unpaired: "{char} ohne Gegenstück in diesem Absatz", quote_straight: "Gerades Anführungszeichen zwischen typografischen",
+    range_hyphen: "Bindestrich im Bereich ({text}); sonst setzt der Text einen Halbgeviertstrich",
   },
 };
 
@@ -343,4 +357,8 @@ export function getLang() { return lang; }
 
 function fill(s, p) { return s.replace(/\{(\w+)\}/g, (_, k) => (p && p[k] != null ? p[k] : "")); }
 export function t(key, params) { return fill((S[lang] && S[lang][key]) ?? S.en[key] ?? key, params); }
-export function finding(f) { return fill((F[lang] && F[lang][f.code]) ?? F.en[f.code] ?? f.code, f.params); }
+export function finding(f) {
+  const s = fill((F[lang] && F[lang][f.code]) ?? F.en[f.code] ?? f.code, f.params);
+  // a hint met often stands once, with the count of the others
+  return f.params && f.params.more ? `${s} ${t("more_like", { n: f.params.more })}` : s;
+}

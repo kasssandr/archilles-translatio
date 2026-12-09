@@ -125,7 +125,120 @@ def check(text: str, sidecar: Path | None = None) -> list[dict]:
     for pat, code in STAMPS:
         for mm in re.finditer(pat, body):
             out.append(_finding("hint", code, off + mm.start(), off + mm.end()))
+    lang = re.search(r"^language:\s*\"?([A-Za-z]+)", front, re.M)
+    out += typography(body, off, lang.group(1) if lang else "")
     out.sort(key=lambda f: (f["start"], f["level"] != "error"))
+    return out
+
+
+# ----- typography: what the eye does not see, what OCR leaves behind ------------
+
+def _script(c: str) -> str | None:
+    o = ord(c)
+    if o < 0x250 or 0x1E00 <= o <= 0x1EFF:
+        return "Latin"
+    if 0x370 <= o <= 0x3FF or 0x1F00 <= o <= 0x1FFF:
+        return "Greek"
+    if 0x400 <= o <= 0x52F:
+        return "Cyrillic"
+    return None
+
+
+ODD = {"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl", "ﬅ": "ſt", "ﬆ": "st",
+       "­": "soft hyphen", "¬": "¬", "​": "zero width space", "﻿": "BOM", "�": "�"}
+# Markdown of the master that is no prose: page and region marks, note references, URLs.
+_NOT_PROSE = re.compile(r"\[p\. [^\]\n]+\](?:\{#[^}\n]*\})?|\[region: [^\]\n]+\]|\[\^\d+\]:?|https?://\S+|<[^>\n]+>")
+_HYPHEN_OK = ("und", "oder", "bis", "sowie", "wie", "als", "noch", "and", "or", "to", "nor", "et", "ou", "e", "o", "y")
+
+
+def typography(body: str, off: int = 0, lang: str = "") -> list[dict]:
+    """Findings no dictionary is needed for: letters of another script inside a
+    word, digits inside a word, ligatures and invisible characters, hyphens left
+    from the line ends, spaces missing or doubled, brackets and quotation marks
+    without their partner, straight quotes and hyphens in ranges where the text
+    otherwise sets typographic ones. Hints, except what is never right."""
+    out: list[dict] = []
+    # The marks become a filler of the same length (no letter, no space), so that positions stay.
+    prose = _NOT_PROSE.sub(lambda m: "\x00" * len(m.group(0)), body)
+    french = lang.lower().startswith(("fr", "französ", "franz"))
+
+    for m in re.finditer(r"[^\W\d_]+", prose):
+        w = m.group(0)
+        if w.isascii():
+            continue
+        scripts = {s for s in map(_script, w) if s}
+        if len(scripts) > 1:
+            major = max(scripts, key=lambda s: sum(_script(c) == s for c in w))
+            odd = "".join(sorted({c for c in w if _script(c) not in (major, None)}))
+            out.append(_finding("error", "mixed_script", off + m.start(), off + m.end(), word=w, chars=odd))
+    for m in re.finditer(r"\b\w*[^\W\d_]\d+[^\W\d_]\w*\b|\b[^\W\d_]{2,}[01]\b", prose):
+        out.append(_finding("hint", "digit_in_word", off + m.start(), off + m.end(), word=m.group(0)))
+    for m in re.finditer("[" + "".join(ODD) + "]", body):
+        c = m.group(0)
+        out.append(_finding("error" if c == "�" else "hint", "odd_char", off + m.start(), off + m.end(),
+                            char=ODD[c], uni=f"U+{ord(c):04X}"))
+    for m in re.finditer(r"([^\W\d_]{2,})- ([a-zäöüßàâçéèêëîïôûùüÿœæ]{2,})", prose):
+        if m.group(2) not in _HYPHEN_OK:
+            out.append(_finding("hint", "hyphen_rest", off + m.start(), off + m.end(), text=m.group(0)))
+    for m in re.finditer(r"[a-zäöüßàâçéèêëîïôûùÿœæ]{2,}([.!?;:,])(?=[A-ZÄÖÜ][a-zäöüß])", prose):
+        out.append(_finding("hint", "space_missing", off + m.start(1), off + m.end(1), mark=m.group(1)))
+    # not spaced dots of an omission, . . . .
+    before = r"(?<=\w) +([,.])(?!\.)(?! \.)" if french else r"(?<=\w) +([,.;:!?])(?![.\w])(?! \.)"
+    for m in re.finditer(before, prose):
+        out.append(_finding("hint", "space_before", off + m.start(), off + m.end(), mark=m.group(1)))
+    for m in re.finditer(r"(?<=\S) {2,}(?=\S)", prose):
+        out.append(_finding("hint", "double_space", off + m.start(), off + m.end()))
+
+    # partners within a paragraph
+    pos = 0
+    for par in re.split(r"(\n\s*\n)", prose):
+        if par.strip() and not par.startswith("\n"):
+            par_ = par
+            par = re.sub(r"(?m)^\s*(?:\d+|[a-zIVXivx]+)\)", "", par)      # list numbering 1) a) iv)
+            unpaired = []
+            if par.count("(") != par.count(")"):
+                unpaired.append("(" if par.count("(") > par.count(")") else ")")
+            if par.count("[") != par.count("]"):
+                unpaired.append("[" if par.count("[") > par.count("]") else "]")
+            if par.count("»") != par.count("«"):
+                unpaired.append("»«")
+            if "„" in par:
+                if par.count("„") != par.count("“") + par.count("”"):
+                    unpaired.append("„“")
+            elif par.count("“") != par.count("”"):
+                unpaired.append("“”")
+            for ch in unpaired:
+                out.append(_finding("hint", "unpaired", off + pos, off + pos + len(par_.rstrip()), char=ch))
+            par = par_
+        pos += len(par)
+
+    # straight quotes and hyphened ranges, where the text otherwise sets typographic ones
+    if sum(prose.count(c) for c in "„“”»«") >= 4:
+        for m in re.finditer(r'"', prose):
+            out.append(_finding("hint", "quote_straight", off + m.start(), off + m.end()))
+    # A text that mostly sets the hyphen in ranges does so on purpose: only the
+    # few hyphens among en dashes are worth a look.
+    dashed = re.findall(r"(?<![\w–-])\d{1,4}–\d{1,4}(?![\w–-])", prose)
+    hyphened = list(re.finditer(r"(?<![\w–\-/.])\d{1,4}-\d{1,4}(?![\w–\-/])", prose))
+    if len(hyphened) < len(dashed):
+        for m in hyphened:
+            out.append(_finding("hint", "range_hyphen", off + m.start(), off + m.end(), text=m.group(0)))
+    return _collapse(out)
+
+
+def _collapse(found: list[dict], limit: int = 40) -> list[dict]:
+    """A hint met more than ``limit`` times is a habit of the text or of its OCR,
+    to be mended at once: it stands once, at its first place, with the count."""
+    by_code: dict[str, list[dict]] = {}
+    for f in found:
+        by_code.setdefault(f["code"], []).append(f)
+    out = []
+    for code, fs in by_code.items():
+        if len(fs) > limit and all(f["level"] == "hint" for f in fs):
+            first = dict(fs[0], params={**fs[0]["params"], "more": str(len(fs) - 1)})
+            out.append(first)
+        else:
+            out += fs
     return out
 
 
