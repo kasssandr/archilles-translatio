@@ -131,7 +131,19 @@ h2 { font-size: 15px; font-weight: 600; margin: 24px 0 10px; }
                     font-size: 11px; color: var(--muted); }
 .pages .marker { position: absolute; left: 3px; width: 4px; height: 26px; border-radius: 2px; background: var(--accent);
                  opacity: .7; transition: top .12s; pointer-events: none; }
-.editor-wrap { flex: 1; min-height: 0; background: var(--panel); }
+.editor-wrap { flex: 1; min-height: 0; background: var(--panel); position: relative; }
+/* the right edge of the text, drawn to set its width */
+.text-edge { position: absolute; top: 0; bottom: 0; width: 9px; margin-left: -4px; cursor: col-resize; z-index: 3; touch-action: none;
+             background: linear-gradient(to right, transparent 4px, var(--line) 4px, var(--line) 5px, transparent 5px); }
+.text-edge:hover, .review.dragging .text-edge { background: linear-gradient(to right, transparent 3px, var(--accent) 3px, var(--accent) 6px, transparent 6px); opacity: .7; }
+.type-wrap { position: relative; }
+.type-box { position: absolute; top: calc(100% + 4px); left: 0; z-index: 15; background: var(--bg); border: 1px solid var(--line);
+            border-radius: var(--radius); box-shadow: 0 8px 24px rgba(0,0,0,.18); padding: 10px 12px; width: 290px;
+            display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; align-items: center; font-size: 13px; }
+.type-box[hidden] { display: none; }
+.type-box input[type=number] { width: 70px; padding: 1px 4px; text-align: right; font-variant-numeric: tabular-nums; }
+.type-box .hint { grid-column: 1 / -1; }
+.type-box .actions { grid-column: 1 / -1; margin-top: 4px; }
 .side { min-height: 0; display: flex; flex-direction: column; background: var(--panel); border-right: none; }
 .tabs { display: flex; border-bottom: 1px solid var(--line); flex: none; }
 .tabs button { flex: 1; border: none; border-radius: 0; background: transparent; padding: 10px 4px; color: var(--muted);
@@ -153,9 +165,11 @@ h2 { font-size: 15px; font-weight: 600; margin: 24px 0 10px; }
 .empty { color: var(--muted); padding: 24px 8px; text-align: center; }
 
 /* editor decorations */
-.cm-editor { height: 100%; font-size: 15px; }
-.cm-editor .cm-scroller { font-family: var(--font); line-height: 1.6; padding: 0 4px; }
-.cm-editor .cm-content { max-width: 46em; padding: 18px 22px 40vh; caret-color: var(--text); }
+.cm-editor { height: 100%; font-size: var(--ed-fs, 15px); }
+.cm-editor .cm-scroller { font-family: var(--font); line-height: var(--ed-lh, 1.6); padding: 0 4px; }
+.cm-editor .cm-content { max-width: var(--ed-w, 46em); padding: 18px 22px 40vh; caret-color: var(--text); }
+/* the blank line between paragraphs, as high as a line or less (the paragraph gap) */
+.cm-editor .cm-line.t-gap { line-height: max(0.15, calc(var(--ed-lh, 1.6) * var(--ed-gap, 1))); }
 .cm-editor.cm-focused { outline: none; }
 .cm-editor .cm-cursor, .cm-editor .cm-dropCursor { border-left: 2px solid var(--text); }
 .cm-editor .cm-selectionBackground, .cm-editor.cm-focused .cm-selectionBackground { background: var(--note-bg) !important; }

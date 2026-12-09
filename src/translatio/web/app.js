@@ -421,6 +421,70 @@ async function reviewView(p, stage) {
   });
   status.textContent = t("edit_hint_short");
 
+  // The type of the text: size, leading, the gap between paragraphs and the
+  // measure, so that paragraphs run about as high as in the original. Kept per
+  // book, since every book is set differently.
+  const TYPE0 = { fs: 15, lh: 1.6, gap: 1, w: null };
+  const typeKey = `type.${pid}`;
+  let type = { ...TYPE0, ...pref(typeKey, {}) };
+  const edge = h("div", { class: "text-edge", title: t("type_edge"), role: "separator", "aria-orientation": "vertical" });
+  edWrap.append(edge);
+  function placeEdge() {
+    const c = ed.view.contentDOM.getBoundingClientRect(), w = edWrap.getBoundingClientRect();
+    edge.style.left = `${Math.round(c.right - w.left)}px`;
+  }
+  function applyType(store = true) {
+    grid.style.setProperty("--ed-fs", `${type.fs}px`);
+    grid.style.setProperty("--ed-lh", String(type.lh));
+    grid.style.setProperty("--ed-gap", String(type.gap));
+    grid.style.setProperty("--ed-w", type.w ? `${type.w}px` : "46em");
+    if (store) keep(typeKey, type);
+    ed.view.requestMeasure();
+    requestAnimationFrame(placeEdge);
+    if (typeBox) syncTypeBox();
+  }
+  edge.addEventListener("pointerdown", (ev) => {
+    ev.preventDefault();
+    edge.setPointerCapture(ev.pointerId);
+    grid.classList.add("dragging");
+    const left0 = ed.view.contentDOM.getBoundingClientRect().left;
+    const move = (e) => { type.w = Math.max(240, Math.round(e.clientX - left0)); applyType(false); };
+    const up = (e) => {
+      edge.releasePointerCapture(ev.pointerId);
+      edge.removeEventListener("pointermove", move); edge.removeEventListener("pointerup", up);
+      grid.classList.remove("dragging");
+      move(e); applyType(); resync();
+    };
+    edge.addEventListener("pointermove", move); edge.addEventListener("pointerup", up);
+  });
+  edge.addEventListener("dblclick", () => { type.w = null; applyType(); resync(); });
+  const edRo = new ResizeObserver(() => placeEdge());
+  edRo.observe(edWrap);
+
+  let typeBox = null;
+  const typeIn = {};
+  const num = (k, min, max, step) => (typeIn[k] = h("input", { type: "number", min, max, step,
+    oninput: (e) => { const v = parseFloat(e.target.value); if (isFinite(v) && v >= min && v <= max) { type[k] = v; applyType(); } } }));
+  const typeW = h("span", { class: "muted" });
+  function syncTypeBox() {
+    for (const k of ["fs", "lh", "gap"]) if (document.activeElement !== typeIn[k]) typeIn[k].value = type[k];
+    typeW.textContent = type.w ? `${type.w} px` : t("type_w_auto");
+  }
+  typeBox = h("div", { class: "type-box", hidden: true },
+    h("label", {}, t("type_fs")), num("fs", 10, 28, 0.5),
+    h("label", {}, t("type_lh")), num("lh", 1, 2.6, 0.05),
+    h("label", {}, t("type_gap")), num("gap", 0, 1, 0.05),
+    h("label", {}, t("type_w")), typeW,
+    h("div", { class: "small muted hint" }, t("type_w_hint")),
+    h("div", { class: "actions" }, h("button", { class: "small", onclick: () => { type = { ...TYPE0 }; applyType(); resync(); } }, t("type_reset"))));
+  const typeBtn = h("button", { class: "type-btn", title: t("type_title"), "aria-label": t("type_title"),
+    onclick: (e) => { e.stopPropagation(); typeBox.hidden = !typeBox.hidden; } }, "Aa");
+  const typeWrap = h("span", { class: "type-wrap" }, typeBtn, typeBox);
+  typeBox.addEventListener("click", (e) => e.stopPropagation());
+  const closeType = () => { typeBox.hidden = true; };
+  document.addEventListener("click", closeType);
+  applyType(false);
+
   function pageLabelAt(text, pos) {
     const re = /\[p\. ([^\]\n]+)\]/g; let m, lab = null;
     while ((m = re.exec(text)) && m.index <= pos) lab = m[1];
@@ -662,6 +726,7 @@ async function reviewView(p, stage) {
     h("button", { onclick: addNote, title: keysFor(t("note_key")) }, t("note_add")),
     stage === "master" && !noPages ? h("button", { onclick: correctionDialog }, t("correction")) : null,
     h("button", { onclick: holdVersion, title: t("hold_version") }, t("hold_version")),
+    typeWrap,
     h("span", { class: "spacer" }), status,
     h("button", { class: "primary", onclick: closeThisStage }, t("close_short")),
     showSideBtn].filter(Boolean));   // append() would write a null out as the word
@@ -1217,7 +1282,8 @@ async function reviewView(p, stage) {
   if (p.stages[stage].status === "todo") api.post(`/api/projects/${pid}/stages/${stage}/open`).catch(() => {});
 
   cleanup = async () => {
-    window.removeEventListener("focus", onFocus); io.disconnect(); ro.disconnect();
+    window.removeEventListener("focus", onFocus); io.disconnect(); ro.disconnect(); edRo.disconnect();
+    document.removeEventListener("click", closeType);
     await flush();
   };
 }

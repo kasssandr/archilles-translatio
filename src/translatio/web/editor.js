@@ -24,6 +24,7 @@ const M = {
 };
 const L = {
   front: Decoration.line({ class: "t-front" }), def: Decoration.line({ class: "t-def" }),
+  gap: Decoration.line({ class: "t-gap" }),
   h: [1, 2, 3, 4, 5, 6].map((n) => Decoration.line({ class: `t-h t-h${Math.min(n, 3)}` })),
 };
 
@@ -40,6 +41,8 @@ function buildSyntax(view) {
     for (let pos = from; pos <= to;) {
       const line = doc.lineAt(pos), text = line.text, base = line.from;
       if (line.number <= fEnd) { ranges.push([base, base, L.front]); pos = line.to + 1; continue; }
+      // the blank line between paragraphs: its height can be set apart from the leading
+      if (!text.trim()) { ranges.push([base, base, L.gap]); pos = line.to + 1; continue; }
       const hm = /^(#{1,6}) /.exec(text);
       if (hm) { ranges.push([base, base, L.h[hm[1].length - 1]]); ranges.push([base, base + hm[1].length, M.syntax]); }
       const dm = /^\[\^(\d+)\]:/.exec(text);
