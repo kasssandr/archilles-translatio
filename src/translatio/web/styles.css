@@ -169,6 +169,7 @@ h2 { font-size: 15px; font-weight: 600; margin: 24px 0 10px; }
 .cm-editor .cm-scroller { font-family: var(--font); line-height: var(--ed-lh, 1.6); padding: 0 4px; }
 .cm-editor .cm-content { max-width: var(--ed-w, 46em); padding: 18px 22px 40vh; caret-color: var(--text); }
 /* the blank line between paragraphs, as high as a line or less (the paragraph gap) */
+.cm-editor .cm-line.t-par { text-indent: var(--ed-indent, 0em); }
 .cm-editor .cm-line.t-gap { line-height: max(0.15, calc(var(--ed-lh, 1.6) * var(--ed-gap, 1))); }
 .cm-editor.cm-focused { outline: none; }
 .cm-editor .cm-cursor, .cm-editor .cm-dropCursor { border-left: 2px solid var(--text); }

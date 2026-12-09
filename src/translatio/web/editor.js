@@ -25,6 +25,7 @@ const M = {
 const L = {
   front: Decoration.line({ class: "t-front" }), def: Decoration.line({ class: "t-def" }),
   gap: Decoration.line({ class: "t-gap" }),
+  par: Decoration.line({ class: "t-par" }),
   h: [1, 2, 3, 4, 5, 6].map((n) => Decoration.line({ class: `t-h t-h${Math.min(n, 3)}` })),
 };
 
@@ -32,6 +33,22 @@ function frontEnd(doc) {
   if (doc.lines < 2 || doc.line(1).text !== "---") return 0;
   for (let i = 2; i <= Math.min(doc.lines, 80); i++) if (doc.line(i).text === "---") return i;
   return 0;
+}
+
+const MARK_LINE = /^\s*(?:\[p\. [^\]\n]+\]|\[region: [^\]\n]+\])\s*$/;
+const NOT_PAR = /^(?:#{1,6} |\[\^\d+\]:|\s*(?:[-*+]|\d+[.)])\s|>|\||!\[)/;
+const isPar = (text) => !!text.trim() && !NOT_PAR.test(text) && !MARK_LINE.test(text);
+
+// The first paragraph after a heading or after the header: blank lines and
+// marks on a line of their own between them do not count.
+function firstAfterHead(doc, n, fEnd) {
+  for (let k = n - 1; k >= 1; k--) {
+    if (k <= fEnd) return true;
+    const tx = doc.line(k).text;
+    if (!tx.trim() || MARK_LINE.test(tx)) continue;
+    return /^#{1,6} /.test(tx);
+  }
+  return true;
 }
 
 function buildSyntax(view) {
@@ -43,6 +60,10 @@ function buildSyntax(view) {
       if (line.number <= fEnd) { ranges.push([base, base, L.front]); pos = line.to + 1; continue; }
       // the blank line between paragraphs: its height can be set apart from the leading
       if (!text.trim()) { ranges.push([base, base, L.gap]); pos = line.to + 1; continue; }
+      // a paragraph of running text gets the first-line indent, as in a book:
+      // not the first after a heading or the header, not headings, marks on a
+      // line of their own, note definitions, lists, quotations, tables, images
+      if (isPar(text) && !firstAfterHead(doc, line.number, fEnd)) ranges.push([base, base, L.par]);
       const hm = /^(#{1,6}) /.exec(text);
       if (hm) { ranges.push([base, base, L.h[hm[1].length - 1]]); ranges.push([base, base + hm[1].length, M.syntax]); }
       const dm = /^\[\^(\d+)\]:/.exec(text);

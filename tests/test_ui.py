@@ -148,6 +148,23 @@ def test_type_of_the_text_is_set_and_kept_per_book(server, client, env, engine):
         # a double-click on the edge gives the standard width back
         page.locator(".text-edge").dblclick(); page.wait_for_timeout(200)
         assert abs(page.evaluate(metrics)["w"] - m["w"]) < 2
+
+        # no gap: the first-line indent of a book comes with it, not after a heading
+        t = client.get(f"/api/projects/{pid}/text/master").json()
+        front = t["text"][:t["text"].index("---\n", 4) + 4]
+        body = ("\n[p. 11]\n\n# The temple\n\n*By an author*\n\nSecond paragraph.\n\n[p. 12]\n\nThird paragraph.\n\n"
+                "- a list item\n\n## Next\n\nFirst under the next heading.\n\n[^1]: A note.\n")
+        client.put(f"/api/projects/{pid}/text/master", json={"text": front + body, "sha": t["sha"]})
+        page.reload(); page.wait_for_selector(".cm-content .t-gap")
+        page.get_by_role("button", name="Type: size, leading, paragraph gap, width of the text").click()
+        page.locator(".type-box input").nth(2).fill("0")
+        assert page.locator(".type-box input").nth(3).input_value() == "1"
+        page.wait_for_timeout(200)
+        indents = page.evaluate("""() => [...document.querySelectorAll('.cm-content .cm-line')]
+            .filter((l) => l.textContent.trim()).map((l) => [l.textContent.trim().slice(0, 12), getComputedStyle(l).textIndent])""")
+        indented = [txt for txt, ind in indents if ind != "0px"]
+        assert indented == ["Second parag", "Third paragr"], indents
+        assert dict(indents)["Second parag"] == "18px"                 # 1 em of 18 px
         browser.close()
         assert errors == []
 
