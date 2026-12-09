@@ -424,7 +424,7 @@ async function reviewView(p, stage) {
   // The type of the text: size, leading, the gap between paragraphs and the
   // measure, so that paragraphs run about as high as in the original. Kept per
   // book, since every book is set differently.
-  const TYPE0 = { fs: 15, lh: 1.6, gap: 1, w: null };
+  const TYPE0 = { fs: 15, lh: 1.6, gap: 1, indent: 0, w: null };
   const typeKey = `type.${pid}`;
   let type = { ...TYPE0, ...pref(typeKey, {}) };
   const edge = h("div", { class: "text-edge", title: t("type_edge"), role: "separator", "aria-orientation": "vertical" });
@@ -437,6 +437,7 @@ async function reviewView(p, stage) {
     grid.style.setProperty("--ed-fs", `${type.fs}px`);
     grid.style.setProperty("--ed-lh", String(type.lh));
     grid.style.setProperty("--ed-gap", String(type.gap));
+    grid.style.setProperty("--ed-indent", `${type.indent}em`);
     grid.style.setProperty("--ed-w", type.w ? `${type.w}px` : "46em");
     if (store) keep(typeKey, type);
     ed.view.requestMeasure();
@@ -464,16 +465,24 @@ async function reviewView(p, stage) {
   let typeBox = null;
   const typeIn = {};
   const num = (k, min, max, step) => (typeIn[k] = h("input", { type: "number", min, max, step,
-    oninput: (e) => { const v = parseFloat(e.target.value); if (isFinite(v) && v >= min && v <= max) { type[k] = v; applyType(); } } }));
+    oninput: (e) => {
+      const v = parseFloat(e.target.value);
+      if (!isFinite(v) || v < min || v > max) return;
+      type[k] = v;
+      // no gap and no indent would run the paragraphs together: the usual indent of a book
+      if (k === "gap" && v === 0 && !type.indent) type.indent = 1;
+      applyType();
+    } }));
   const typeW = h("span", { class: "muted" });
   function syncTypeBox() {
-    for (const k of ["fs", "lh", "gap"]) if (document.activeElement !== typeIn[k]) typeIn[k].value = type[k];
+    for (const k of ["fs", "lh", "gap", "indent"]) if (document.activeElement !== typeIn[k]) typeIn[k].value = type[k];
     typeW.textContent = type.w ? `${type.w} px` : t("type_w_auto");
   }
   typeBox = h("div", { class: "type-box", hidden: true },
     h("label", {}, t("type_fs")), num("fs", 10, 28, 0.5),
     h("label", {}, t("type_lh")), num("lh", 1, 2.6, 0.05),
     h("label", {}, t("type_gap")), num("gap", 0, 1, 0.05),
+    h("label", {}, t("type_indent")), num("indent", 0, 4, 0.25),
     h("label", {}, t("type_w")), typeW,
     h("div", { class: "small muted hint" }, t("type_w_hint")),
     h("div", { class: "actions" }, h("button", { class: "small", onclick: () => { type = { ...TYPE0 }; applyType(); resync(); } }, t("type_reset"))));
