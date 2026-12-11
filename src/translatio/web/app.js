@@ -608,7 +608,7 @@ async function reviewView(p, stage) {
   // be done to one paragraph: copy it out, paste a version in, translate anew
   const parallelBox = h("div", { class: "parallel", hidden: true });
   const parallelHint = h("div", { class: "parallel-hint", hidden: true });
-  let parallel = null, parallelEls = [], spans = [], spanTimer = null;
+  let parallel = null, parallelEls = [], spans = [], spanTimer = null, parAligned = false, parCount = null;
   if (stage === "translation") {
     left.append(parallelHint, parallelBox);
     parallelBox.addEventListener("scroll", () => syncFrom("pages"), { passive: true });
@@ -634,7 +634,7 @@ async function reviewView(p, stage) {
           h("button", { class: "icon", title: t("parallel_paste"), "aria-label": t("parallel_paste"), onclick: (e) => { e.stopPropagation(); pasteDialog(i); } }, "⇲"),
           h("button", { class: "icon", title: t("parallel_redo"), "aria-label": t("parallel_redo"), onclick: (e) => { e.stopPropagation(); redoDialog(i); } }, "↻"));
         const el = h("div", { class: `parallel-par ${x.marks_only ? "marks-only" : ""} ${x.status === "failed" ? "failed" : ""}`, "data-i": i,
-          onclick: () => { const sp = spans[i]; if (sp && spans.length === parallel.paragraphs.length) ed.reveal(sp.from, sp.to); } },
+          onclick: () => { const sp = spans[i]; if (sp && parAligned) ed.reveal(sp.from, sp.to); } },
           h("div", { class: "parallel-text", html: mdHtml(x.src) }), acts);
         parallelBox.append(el);
         return el;
@@ -649,17 +649,23 @@ async function reviewView(p, stage) {
   function refreshSpans() {
     if (!parallel) return;
     const text = ed.text();
-    spans = parSpans(text);
-    const ok = spans.length === parallel.paragraphs.length;
-    parallelBox.classList.toggle("locked", !ok);
+    // Only paragraphs of text are paired. A line that is nothing but marks
+    // (a page mark set by hand, a region) may be added, moved or dropped on
+    // either side without putting the paragraphs out of step.
+    const own = parSpans(text).filter((sp) => !MARKS_ONLY.test(text.slice(sp.from, sp.to)));
+    const wanted = parallel.paragraphs.map((x, i) => i).filter((i) => !MARKS_ONLY.test(parallel.paragraphs[i].src));
+    parCount = { now: own.length, source: wanted.length };
+    parAligned = own.length === wanted.length;
+    spans = [];
+    wanted.forEach((i, k) => { if (k < own.length) spans[i] = own[k]; });
+    parallelBox.classList.toggle("locked", !parAligned);
     parallelHint.querySelector(".count")?.remove();
-    if (!ok) parallelHint.prepend(h("div", { class: "count" }, t("parallel_count", { now: spans.length, source: parallel.paragraphs.length })));
+    if (!parAligned) parallelHint.prepend(h("div", { class: "count" }, t("parallel_count", parCount)));
     parallelHint.hidden = !parallelHint.childNodes.length;
-    const n = Math.min(spans.length, parallelEls.length);
     parallelLayout = [];
-    for (let i = 0; i < n; i++) parallelLayout.push({ offset: spans[i].from, el: parallelEls[i], page: pageLabelAt(text, spans[i].from) });
+    parallelEls.forEach((el, i) => { if (spans[i]) parallelLayout.push({ offset: spans[i].from, el, page: pageLabelAt(text, spans[i].from) }); });
   }
-  const parOk = () => { refreshSpans(); if (spans.length !== parallel.paragraphs.length) { toast(t("parallel_count", { now: spans.length, source: parallel.paragraphs.length }), true); return false; } return true; };
+  const parOk = () => { refreshSpans(); if (!parAligned) { toast(t("parallel_count", parCount), true); return false; } return true; };
   function putPar(i, text) {
     if (!parOk()) return;
     const sp = spans[i];
@@ -1322,6 +1328,10 @@ async function reviewView(p, stage) {
 
 // The paragraphs of a text as the server splits them: after the front matter,
 // blocks between blank lines.
+// A paragraph that is nothing but marks: note references, page marks, regions
+// (translate.MARKER_ONLY on the server).
+const MARKS_ONLY = /^\s*(?:(?:\[\^\d+\]|\[p\. [^\]\n]+\](?:\{#[^}\n]*\})?|\[region: [^\]\n]+\])\s*)+$/;
+
 function parSpans(text) {
   const fm = /^---\n[\s\S]*?\n---\n/.exec(text);
   let pos = fm ? fm[0].length : 0;

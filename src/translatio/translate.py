@@ -113,9 +113,11 @@ def _new_run(project: Project, prev: dict | None = None) -> dict:
     carry: dict[str, list[str]] = {}
     if prev:
         _, now_pars = split(project.working_text(STAGE))
-        outs = (now_pars if len(now_pars) == len(prev["segments"])
-                else [x["out"] for x in prev["segments"]])
-        for x, out in zip(prev["segments"], outs):
+        prev_text = [x for x in prev["segments"] if _todo(x["src"])]
+        now_text = [p for p in now_pars if _todo(p)]
+        outs = (now_text if len(now_text) == len(prev_text)
+                else [x["out"] for x in prev_text])
+        for x, out in zip(prev_text, outs):
             if out is not None and x["status"] in ("done", "kept"):
                 carry.setdefault(x["src"], []).append(out)
     segs = []
@@ -374,8 +376,11 @@ def findings(project: Project, text: str) -> list[dict]:
     if not run_:
         return []
     names = _decided_names(project)
-    srcs = [x["src"] for x in run_["segments"]]
+    # Only paragraphs of text are paired: a line of nothing but marks -- a page
+    # mark set by hand, a region -- may stand on either side alone.
+    srcs = [x["src"] for x in run_["segments"] if _todo(x["src"])]
     _, pars = split(text)
+    pars = [p for p in pars if _todo(p)]
     if len(pars) != len(srcs):
         return [{"id": "tr-count", "level": "hint", "code": "tr_count", "start": 0, "end": 1,
                  "params": {"source": str(len(srcs)), "now": str(len(pars))}}]
