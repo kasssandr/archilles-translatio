@@ -198,3 +198,26 @@ def test_a_protected_passage_is_checked_by_its_words_not_its_tags():
     assert found == [{"code": "tr_dnt", "params": {"passages": "Strabo, Geography"}}]
     assert translate.issues(src, "Wie ÜStrabo, Geography berichtet.[^1]")[0]["code"] == "tr_dnt"  # not inside a word
     assert "Keep <dnt> and </dnt>" in translate.RULES
+
+
+def test_a_page_mark_set_by_hand_is_taken_into_the_pagination(tmp_path):
+    """Partner: the flaps and blank pages i-ix, set by hand in the front
+    matter, unknown to the pagination and printed as text in the setting."""
+    import json
+    from translatio import pages
+
+    side = tmp_path / "pagination.json"
+    side.write_text(json.dumps({"version": 1, "profile": {}, "segments": [], "rejected": [], "pages": [
+        {"pos": 3, "label": None, "source": "computed", "confidence": 0.0},
+        {"pos": 5, "label": "v", "source": "printed", "confidence": 1.0},
+        {"pos": 6, "label": "1", "source": "printed", "confidence": 1.0}]}), encoding="utf-8")
+    text = "[p. i]\n\nKlappe.\n\n[p. ii]\n\n[p. iii]\n\nTitel.\n\n[p. iv]\n\n[p. v]\n\nVorwort.\n\n[p. 1]\n\nText.\n"
+    assert checks.check(text, side) and any(f["code"] == "page_unknown" for f in checks.check(text, side))
+    # counted back from v, the next mark it knows: iii is two pages before it
+    assert pages.adopt_label(side, text, "iii") == 3
+    assert pages.adopt_label(side, text, "i") == 1
+    entries = json.loads(side.read_text(encoding="utf-8"))["pages"]
+    assert [(e["pos"], e["label"]) for e in entries] == [(1, "i"), (3, "iii"), (5, "v"), (6, "1")]
+    assert [f["params"]["label"] for f in checks.check(text, side) if f["code"] == "page_unknown"] == ["ii", "iv"]
+    # a mark no known mark places is not written
+    assert pages.adopt_label(side, "[p. x]\n\nAllein.\n", "x") is None

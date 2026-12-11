@@ -539,6 +539,16 @@ async function reviewView(p, stage) {
     ed.setItems(items()); renderTab(); refreshCounts(d.counts); loadLayout();
     if (d.external) toast(t("held", { n: d.external }) + ` (${t("v_external")})`);
   }
+  // A page mark set by hand -- a blank page, the flaps -- taken into the
+  // pagination: the setting then counts it as a page, the page view finds it.
+  async function adoptLabel(label) {
+    try {
+      await flush();
+      const r = await api.post(`/api/projects/${pid}/pagination`, { label });
+      toast(t("adopted_label", { label, pos: r.pos }));
+      await reload();
+    } catch (e) { fail(e); }
+  }
   const onFocus = () => { if (!dirty && !saving) reload().catch(fail); };
   window.addEventListener("focus", onFocus);
 
@@ -1266,7 +1276,8 @@ async function reviewView(p, stage) {
     } else if (tab === "findings") {
       if (!findings.length) sideBody.append(h("p", { class: "empty" }, t("no_findings")));
       for (const f of findings) sideBody.append(h("div", { class: `item ${f.level}`, id: `i-${f.id}`, onclick: () => ed.reveal(f.start, f.end) },
-        h("div", { class: "where" }, t("page_short", { page: pageLabelAt(text, f.start) ?? t("line") })), finding(f)));
+        h("div", { class: "where" }, t("page_short", { page: pageLabelAt(text, f.start) ?? t("line") })), finding(f),
+        f.code === "page_unknown" ? h("div", { class: "row" }, h("button", { onclick: (e) => { e.stopPropagation(); adoptLabel(f.params.label); } }, t("adopt_label"))) : null));
     } else if (tab === "notes") {
       if (!notes.length) sideBody.append(h("p", { class: "empty" }, t("no_notes")));
       for (const n of notes) {

@@ -47,6 +47,48 @@ def label_map(sidecar: Path | None) -> dict[str, int]:
     return out
 
 
+PAGE_MARK = re.compile(r"\[p\. ([^\]]+)\]")
+
+
+def adopt_label(sidecar: Path, text: str, label: str) -> int | None:
+    """Take a page mark set by hand into the pagination, as the reader's word.
+
+    The reading finds the pages it can; a blank page, the flaps, a page whose
+    number it could not read are added by hand, and the pagination is what
+    the setting and the page view believe. The physical page is counted from
+    the nearest mark the pagination knows, after the new one in the text or
+    else before it: the marks between them are pages between them. Returns the
+    physical page; None, and nothing written, where no known mark gives it.
+    """
+    model = json.loads(sidecar.read_text(encoding="utf-8"))
+    entries = model.setdefault("pages", [])
+    if any(str(e.get("label")) == label for e in entries):
+        return next(e.get("pos") for e in entries if str(e.get("label")) == label)
+    known = label_map(sidecar)
+    marks = [m.group(1) for m in PAGE_MARK.finditer(text)]
+    pos = None
+    if label in marks:
+        k = marks.index(label)
+        after = next(((j, known[m]) for j, m in enumerate(marks) if j > k and m in known), None)
+        before = next(((j, known[m]) for j, m in reversed(list(enumerate(marks))) if j < k and m in known), None)
+        if after and after[1] - (after[0] - k) >= 1:
+            pos = after[1] - (after[0] - k)
+        elif before:
+            pos = before[1] + (k - before[0])
+    if pos is None:
+        # Scriptor orders the pagination by physical page; one without it
+        # cannot stand there.
+        return None
+    blank = next((e for e in entries if e.get("pos") == pos and e.get("label") is None), None)
+    if blank is not None:
+        blank.update(label=label, source="hand", confidence=1.0)
+    else:
+        entries.append({"pos": pos, "label": label, "source": "hand", "confidence": 1.0})
+        entries.sort(key=lambda e: e.get("pos") or 0)
+    sidecar.write_text(json.dumps(model, ensure_ascii=False, indent=1), encoding="utf-8")
+    return pos
+
+
 def render(pdf: Path, pos: int, width: int, project_id: str) -> Path:
     """PNG of physical page ``pos`` (1-based), ``width`` pixels wide, cached."""
     width = max(200, min(int(width), 2400))
