@@ -476,7 +476,7 @@ def test_production_sets_the_translation_as_ordered(client, env, monkeypatch):
     # Without enrichments both versions are one text, made once and not named.
     assert [i["name"] for i in s["plan"]] == [
         "Der Tempel.md", "Sample Article (Master).md", "Der Tempel (Neuumbruch).pdf",
-        "Der Tempel (Synopse).pdf", "Der Tempel.epub", "Der Tempel.docx"]
+        "Der Tempel (Synopse, Zusatzseiten).pdf", "Der Tempel.epub", "Der Tempel.docx"]
 
     job = wait(client, client.post(f"/api/projects/{pid}/production/run", json={"lang": "de"}).json()["id"])
     assert job["status"] == "done", job

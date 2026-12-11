@@ -39,9 +39,11 @@ PAGED = ("page_for_page", "tablet", "parallel")
 # What a file's name says of it, in the language of the interface.
 LABELS = {
     "en": {"reading": "reading edition", "study": "study edition", "page_for_page": "page for page",
-           "reflow": "reflow", "tablet": "tablet", "parallel": "parallel text", "master": "master"},
+           "reflow": "reflow", "tablet": "tablet", "parallel": "parallel text", "master": "master",
+           "extended": "extended pages", "extra": "extra pages"},
     "de": {"reading": "Leseausgabe", "study": "Studienausgabe", "page_for_page": "seitengetreu",
-           "reflow": "Neuumbruch", "tablet": "Tablet", "parallel": "Synopse", "master": "Master"},
+           "reflow": "Neuumbruch", "tablet": "Tablet", "parallel": "Synopse", "master": "Master",
+           "extended": "verlängerte Seiten", "extra": "Zusatzseiten"},
 }
 
 _BLOCK = re.compile(r"\A---\n(.*?)\n---\n", re.S)
@@ -294,6 +296,9 @@ def plan(p: Project, o: dict, lang: str = "en") -> list[dict]:
                 parts = [lab[tx]] if named else []
                 if st:
                     parts.append(lab[st])
+                if st == "parallel":
+                    # The two forms are two files: one does not replace the other.
+                    parts.append(lab[o["overrun"]])
                 suffix = f" ({', '.join(parts)})" if parts else ""
                 out.append({"kind": kind, "text": tx, "setting": st, "name": f"{base}{suffix}.{kind}"})
     return out
