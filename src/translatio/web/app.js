@@ -5,7 +5,7 @@ import { h, toast, fail, modal, follow, fmt } from "./ui.js";
 import { createEditor } from "./editor.js";
 
 const STAGES = ["intake", "master", "preparation", "translation", "production"];
-const PROVIDER_NAMES = { gemini: "Gemini", anthropic: "Anthropic", openai: "OpenAI-compatible" };
+const PROVIDER_NAMES = { gemini: "Gemini", anthropic: "Anthropic", openai: "OpenAI-compatible", deepl: "DeepL" };
 const KINDS = ["person", "place", "people", "god", "work", "term", "other"];
 const main = document.getElementById("main");
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -697,20 +697,24 @@ async function reviewView(p, stage) {
     try { s = await api.get("/api/settings"); } catch (e) { return fail(e); }
     const current = ed.text().slice(spans[i].from, spans[i].to);
     const note = h("textarea", { rows: 2, placeholder: t("redo_note") });
-    const prov = h("select", {}, ["gemini", "anthropic", "openai"].map((v) =>
+    const prov = h("select", {}, ["gemini", "anthropic", "openai", "deepl"].map((v) =>
       h("option", { value: v, selected: s.tasks.translation.provider === v }, PROVIDER_NAMES[v] + (s.providers[v].has_key || v === "openai" ? "" : ` (${t("no_key")})`))));
     const model = h("input", { value: s.tasks.translation.model });
+    const deeplHint = h("p", { class: "small muted" }, t("redo_deepl"));
+    // DeepL takes no remark and has no models to choose from
+    const fit = () => { const d = prov.value === "deepl"; note.hidden = d; model.hidden = d; deeplHint.hidden = !d; };
     const est = h("p", { class: "small muted" });
     const result = h("div", {});
     const body = () => ({ note: note.value, current, provider: prov.value, model: model.value.trim() });
     let estTimer = null;
     const estimate = () => { clearTimeout(estTimer); estTimer = setTimeout(async () => {
       try { const e = await api.post(`/api/projects/${pid}/translation/paragraphs/${i}/estimate`, body());
-        est.textContent = t("redo_est", { model: e.model, provider: PROVIDER_NAMES[e.provider] || e.provider, tin: fmt(e.tokens_in), tout: fmt(e.tokens_out) })
-          + (e.cost_usd != null ? " " + t("estimate_cost", { cost: e.cost_usd }) : "");
+        est.textContent = e.provider === "deepl" ? t("redo_est_deepl", { chars: fmt(e.chars) })
+          : t("redo_est", { model: e.model, provider: PROVIDER_NAMES[e.provider] || e.provider, tin: fmt(e.tokens_in), tout: fmt(e.tokens_out) })
+            + (e.cost_usd != null ? " " + t("estimate_cost", { cost: e.cost_usd }) : "");
       } catch (e) { est.textContent = e.message; } }, 250); };
-    note.addEventListener("input", estimate); prov.addEventListener("change", estimate); model.addEventListener("input", estimate);
-    estimate();
+    note.addEventListener("input", estimate); prov.addEventListener("change", () => { fit(); estimate(); }); model.addEventListener("input", estimate);
+    fit(); estimate();
     let goBtn;
     const go = async () => {
       goBtn.disabled = true; goBtn.textContent = t("redo_running");
@@ -721,6 +725,7 @@ async function reviewView(p, stage) {
         result.append(h("div", { class: "redo-cmp" },
           h("div", {}, h("div", { class: "small muted" }, t("parallel_now")), h("div", { class: "parallel-src small" }, current)),
           h("div", {}, h("div", { class: "small muted" }, `${t("parallel_new")} · ${r.model}`), out)),
+          r.placed ? h("p", { class: "small muted" }, t("paste_placed", { n: r.placed })) : null,
           issueList(r.issues),
           h("div", { class: "actions" }, h("button", { class: "primary", onclick: () => { putPar(i, out.value); closeIt(); } }, t("take"))));
       } catch (e) { fail(e); }
@@ -729,7 +734,7 @@ async function reviewView(p, stage) {
     let closeIt;
     modal((close) => { closeIt = close; return h("div", { class: "wide-modal" }, h("h2", {}, t("redo_title", { n: i + 1 })),
       h("div", { class: "parallel-src small" }, parallel.paragraphs[i].plain),
-      note, h("div", { class: "row redo-model" }, prov, model), est,
+      note, h("div", { class: "row redo-model" }, prov, model), deeplHint, est,
       h("div", { class: "actions" }, goBtn = h("button", { class: "primary", onclick: go }, t("redo_go")),
         h("button", { class: "ghost", onclick: close }, t("close"))),
       result); });
@@ -1430,13 +1435,14 @@ async function settingsView() {
   const calibreLib = h("input", { value: s.calibre_library || "", style: "width:100%" });
   const theme = h("select", {}, ["system", "light", "dark"].map((v) => h("option", { value: v, selected: (localStorage.getItem("translatio.theme") || "system") === v }, t("theme_" + v))));
   const keys = {}, bases = {};
-  const provRows = ["gemini", "anthropic", "openai"].flatMap((pv) => {
+  const provRows = ["gemini", "anthropic", "openai", "deepl"].flatMap((pv) => {
     keys[pv] = h("input", { type: "password", placeholder: s.providers[pv].has_key ? t("key_set") : "", autocomplete: "off", style: "width:100%" });
     const rows = [h("label", {}, `${PROVIDER_NAMES[pv]} · ${t("api_key")}`), keys[pv]];
     if (pv === "openai") {
       bases[pv] = h("input", { value: s.providers[pv].base_url || "", style: "width:100%" });
       rows.push(h("label", {}, t("base_url")), h("div", {}, bases[pv], h("div", { class: "small muted" }, t("openai_hint"))));
     }
+    if (pv === "deepl") rows[1] = h("div", {}, keys[pv], h("div", { class: "small muted" }, t("deepl_hint")));
     return rows;
   });
   const taskInputs = {};

@@ -557,3 +557,55 @@ def test_a_translation_from_the_archillator_comes_back_checked(client, env):
     # the colophon names the tool and the model the Archillator wrote
     head = production.prepared(Project(settings.root() / pid), tr["text"], "T").split("\n---\n")[0]
     assert 'translated_with: "Archillator, gemini-3.8-flash"' in head
+
+
+def test_one_paragraph_anew_by_deepl(client, env, monkeypatch):
+    from translatio import deepl, models, settings, translate
+    pid = _translated(client, env, monkeypatch)
+    settings.save({"providers": {"deepl": {"api_key": "abc:fx"}}})
+    assert client.patch(f"/api/projects/{pid}", json={"source_lang": "en", "target_lang": "de"}).status_code == 200
+    view = client.get(f"/api/projects/{pid}/translation/paragraphs").json()["paragraphs"]
+    i = next(k for k, x in enumerate(view) if x["src"].startswith("The old temple"))
+    src = view[i]["src"]
+    calls, dropped = [], []
+
+    def post(url, *, headers, payload, **kw):
+        calls.append((url, headers, payload))
+        if url.endswith("/v2/glossaries"):
+            return {"glossary_id": "g1"}
+        # DeepL gives the tags back where the words went
+        xml = payload["text"][0]
+        assert '<x i="0"/>' in xml and "[^" not in xml
+        return {"translations": [{"text": 'Der alte Tempel stand am Hafen.<x i="0"/> Seine Erbauer kamen von weit her.',
+                                  "billed_characters": 60}]}
+
+    monkeypatch.setattr(models, "_post", post)
+    monkeypatch.setattr(deepl, "_drop_glossary", lambda key, gid: dropped.append(gid))
+    monkeypatch.setattr(translate, "_decided_names",
+                        lambda p: [{"variants": ["harbour"], "form": "Hafen", "keep": True}])
+    est = client.post(f"/api/projects/{pid}/translation/paragraphs/{i}/estimate", json={"provider": "deepl"}).json()
+    assert est["provider"] == "deepl" and est["chars"] > 0
+    before = client.get(f"/api/projects/{pid}/text/translation").json()["text"]
+    r = client.post(f"/api/projects/{pid}/translation/paragraphs/{i}/translate", json={"provider": "deepl"}).json()
+    assert r["text"] == "Der alte Tempel stand am Hafen.[^1] Seine Erbauer kamen von weit her."
+    assert r["issues"] == [] and r["model"] == "DeepL" and r["glossary"] and r["placed"] == 0
+    (gurl, gh, gp), (turl, th, tp) = calls
+    assert gurl == "https://api-free.deepl.com/v2/glossaries" and gp["entries"] == "harbour\tHafen"
+    assert th["Authorization"] == "DeepL-Auth-Key abc:fx"
+    assert tp["source_lang"] == "EN" and tp["target_lang"] == "DE" and tp["glossary_id"] == "g1"
+    assert tp["tag_handling"] == "xml" and tp["ignore_tags"] == ["dnt"] and tp["context"]
+    assert dropped == ["g1"]
+    assert client.get(f"/api/projects/{pid}/text/translation").json()["text"] == before
+
+    def lost(url, *, headers, payload, **kw):       # DeepL dropped the tag: set by its place
+        return {"translations": [{"text": "Der alte Tempel stand am Hafen. Seine Erbauer kamen von weit her."}]}
+    monkeypatch.setattr(models, "_post", lost)
+    monkeypatch.setattr(translate, "_decided_names", lambda p: [])
+    r = client.post(f"/api/projects/{pid}/translation/paragraphs/{i}/translate", json={"provider": "deepl"}).json()
+    assert "[^1]" in r["text"] and r["placed"] == 1 and r["issues"] == []
+
+    def used_up(url, *, headers, payload, **kw):
+        raise models.ModelError("HTTP 456: Quota exceeded")
+    monkeypatch.setattr(models, "_post", used_up)
+    assert client.post(f"/api/projects/{pid}/translation/paragraphs/{i}/translate",
+                       json={"provider": "deepl"}).status_code == 429

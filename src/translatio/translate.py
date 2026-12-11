@@ -27,7 +27,7 @@ import json
 import re
 from collections import Counter
 
-from translatio import models, preparation, settings
+from translatio import deepl, models, preparation, settings
 from translatio.jobs import Job
 from translatio.project import Project, ProjectError, now, sha
 
@@ -566,6 +566,9 @@ def _paragraph_call(project: Project, seg: dict, note: str, current: str, provid
 def estimate_paragraph(project: Project, i: int, note: str = "", current: str = "",
                        provider: str | None = None, model: str | None = None) -> dict:
     _, seg = _segment(project, i)
+    if provider == "deepl":
+        return {"provider": "deepl", "model": "DeepL", "chars": deepl.characters(seg["src"]),
+                "tokens_in": 0, "tokens_out": 0, "cost_usd": None}
     s, task, system = _paragraph_call(project, seg, note, current, provider, model)
     tin = models.estimate_tokens(system + seg["src"])
     tout = round(models.estimate_tokens(seg["src"]) * 1.2)
@@ -580,6 +583,8 @@ def retranslate(project: Project, i: int, note: str = "", current: str = "",
     choose, another model. The result is a proposal: it goes into the text
     only when the person takes it; the run keeps it as an alternative."""
     run_, seg = _segment(project, i)
+    if provider == "deepl":
+        return _by_deepl(project, run_, i, seg)
     s, task, system = _paragraph_call(project, seg, note, current, provider, model)
     reply = _send(task, s["providers"][task["provider"]], system, seg["src"])
     parts = [p.strip() for p in SPLIT.split(reply.text.strip()) if p.strip()]
@@ -588,13 +593,43 @@ def retranslate(project: Project, i: int, note: str = "", current: str = "",
     out, cleaned = clean(seg["src"], "\n\n".join(parts))
     out = DNT_TAG.sub("", out)
     found = issues(seg["src"], out)
-    with project.lock:                       # a run may have saved meanwhile
-        fresh = load_run(project)
-        if fresh and fresh["preparation_sha"] == run_["preparation_sha"] and i < len(fresh["segments"]):
-            fresh["segments"][i].setdefault("alternatives", []).append(
-                {"at": now(), "model": task["model"], "note": note.strip(), "out": out})
-            _save_run(project, fresh)
+    _keep_alternative(project, run_, i, task["model"], note, out)
     project.log("paragraph_translated", n=i + 1, model=task["model"], tokens_in=reply.tokens_in,
                 tokens_out=reply.tokens_out)
     return {"text": out, "issues": found, "cleaned": cleaned, "model": task["model"],
             "tokens_in": reply.tokens_in, "tokens_out": reply.tokens_out}
+
+
+def _keep_alternative(project: Project, run_: dict, i: int, model: str, note: str, out: str) -> None:
+    with project.lock:                       # a run may have saved meanwhile
+        fresh = load_run(project)
+        if fresh and fresh["preparation_sha"] == run_["preparation_sha"] and i < len(fresh["segments"]):
+            fresh["segments"][i].setdefault("alternatives", []).append(
+                {"at": now(), "model": model, "note": note.strip(), "out": out})
+            _save_run(project, fresh)
+
+
+def _neighbours(run_: dict, i: int) -> str:
+    """The paragraphs before and after, as DeepL's context: read, not translated."""
+    segs = run_["segments"]
+    near = [segs[k]["src"] for k in (i - 1, i + 1) if 0 <= k < len(segs) and segs[k]["status"] != "kept"]
+    return "\n\n".join(plain(x) for x in near)
+
+
+def _by_deepl(project: Project, run_: dict, i: int, seg: dict) -> dict:
+    """The paragraph through DeepL, with the decided names as its glossary. The
+    marks come back as tags; where DeepL lost one, it is set by its place."""
+    conf = settings.load()["providers"].get("deepl") or {}
+    r = deepl.translate(conf, seg["src"], source_lang=project.data.get("source_lang", ""),
+                        target_lang=project.data.get("target_lang", ""), names=_decided_names(project),
+                        context=_neighbours(run_, i))
+    out, cleaned = clean(seg["src"], r["text"])
+    out = DNT_TAG.sub("", out)
+    placed = 0
+    if any(x["code"] in ("tr_notes", "tr_pages") for x in issues(seg["src"], out)):
+        out, placed = restore_marks(seg["src"], out)
+    _keep_alternative(project, run_, i, "DeepL", "", out)
+    project.log("paragraph_translated", n=i + 1, model="DeepL", chars=r["chars"])
+    return {"text": out, "issues": issues(seg["src"], out), "cleaned": cleaned, "model": "DeepL",
+            "chars": r["chars"], "glossary": r["glossary"], "placed": placed,
+            "tokens_in": 0, "tokens_out": 0}

@@ -42,6 +42,12 @@ Archillator…** in stage 4 gives you both files, and the translation made there
 into stage 4, where it is checked paragraph by paragraph as if it had been made here (note
 references, page marks, note definitions, protected passages).
 
+In the parallel view of stage 4 each paragraph can be translated anew on its own: by a model,
+with a remark on what should be different, or by DeepL with your own API key (the free one
+will do). DeepL gets the names decided in stage 3 as its glossary and the neighbouring
+paragraphs as context, and it carries the note references and page marks back itself. A
+translation made elsewhere can be pasted in; Translatio then puts the marks back.
+
 Names and terms you decide in stage 3 can go into a **glossary** that outlives the project:
 when you close the stage, Translatio offers what is new or changed, and a later project that
 uses the glossary starts with those forms already set; the model then looks only for what is
