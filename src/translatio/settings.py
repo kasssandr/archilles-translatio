@@ -28,6 +28,8 @@ DEFAULTS: dict = {
         "gemini": {"api_key": ""},
         "anthropic": {"api_key": ""},
         "openai": {"api_key": "", "base_url": "https://api.openai.com/v1"},
+        # Not a model: only for one paragraph anew in the parallel view.
+        "deepl": {"api_key": ""},
     },
     "tasks": {
         "correction": {"provider": "gemini", "model": "gemini-3.8-flash"},
