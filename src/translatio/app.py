@@ -356,6 +356,23 @@ def get_page(pid: str, pos: int, w: int = 900):
                         headers={"Cache-Control": "max-age=3600"})
 
 
+class PageLabel(BaseModel):
+    label: str
+
+
+@app.post("/api/projects/{pid}/pagination")
+def adopt_page_label(pid: str, body: PageLabel):
+    """A page mark set by hand, taken into the pagination (pages.adopt_label)."""
+    p = _project(pid)
+    side = pipeline.sidecar(p)
+    if side is None:
+        raise HTTPException(409, "the project has no pagination")
+    pos = pages.adopt_label(side, p.working_text("master") or "", body.label.strip())
+    if pos is None:
+        raise HTTPException(422, "no page mark the pagination knows gives this page's place")
+    return {"label": body.label.strip(), "pos": pos}
+
+
 @app.get("/api/projects/{pid}/layout")
 def get_layout(pid: str, stage: str = "master"):
     p = _project(pid)
