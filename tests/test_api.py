@@ -273,6 +273,14 @@ def test_translation_run_guards_resume_and_findings(client, env, monkeypatch):
     i = text.index("[^1]")
     r = client.put(f"/api/projects/{pid}/text/translation", json={"text": text[:i] + text[i + 4:], "sha": tr["sha"]}).json()
     assert any(f["code"] == "tr_notes" for f in r["findings"])
+    # a page mark set by hand on a line of its own is no paragraph: the
+    # paragraphs stay paired, and the lost note is still found
+    j = text.index("DE ")
+    hand = text[:i] + text[i + 4:]
+    hand = hand[:j] + "[p. 467]\n\n" + hand[j:]
+    r = client.put(f"/api/projects/{pid}/text/translation", json={"text": hand, "sha": r["sha"]}).json()
+    codes = [f["code"] for f in r["findings"]]
+    assert "tr_count" not in codes and "tr_notes" in codes
 
 
 def test_a_wrong_paragraph_count_halves_the_batch(client, env, monkeypatch):
@@ -468,7 +476,7 @@ def test_production_sets_the_translation_as_ordered(client, env, monkeypatch):
     # Without enrichments both versions are one text, made once and not named.
     assert [i["name"] for i in s["plan"]] == [
         "Der Tempel.md", "Sample Article (Master).md", "Der Tempel (Neuumbruch).pdf",
-        "Der Tempel (Synopse).pdf", "Der Tempel.epub", "Der Tempel.docx"]
+        "Der Tempel (Synopse, Zusatzseiten).pdf", "Der Tempel.epub", "Der Tempel.docx"]
 
     job = wait(client, client.post(f"/api/projects/{pid}/production/run", json={"lang": "de"}).json()["id"])
     assert job["status"] == "done", job
