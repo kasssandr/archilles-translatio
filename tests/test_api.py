@@ -464,7 +464,7 @@ def test_production_sets_the_translation_as_ordered(client, env, monkeypatch):
     pid = _translated(client, env, monkeypatch)
     assert client.get("/api/settings").json()["output_dir"].endswith("Output")
     s = client.get(f"/api/projects/{pid}/production?lang=de").json()
-    assert s["ready"] and s["original_is_pdf"] and s["enrichments"] == 0
+    assert s["ready"] and s["has_pages"] and s["enrichments"] == 0
     # The fake translation puts its mark before the heading too: no heading
     # opens the text, and the files are named by the intake's title.
     assert s["order"]["title"] == ""
@@ -514,7 +514,7 @@ def test_production_names_the_editions_where_the_text_is_enriched(client, env, m
         "Sample Article (study edition, page for page).pdf", "Sample Article (study edition, tablet).pdf",
         "Sample Article (reading edition).epub", "Sample Article (study edition).epub"]
     # An original that is no PDF has no pages to keep: only the reflow remains.
-    monkeypatch.setattr(production, "original_is_pdf", lambda p: False)
+    monkeypatch.setattr(production, "has_pages", lambda p: False)
     s = client.put(f"/api/projects/{pid}/production/order?lang=en", json={"settings": ["page_for_page", "reflow"]}).json()
     assert [i["name"] for i in s["plan"] if i["kind"] == "pdf"] == [
         "Sample Article (reading edition, reflow).pdf", "Sample Article (study edition, reflow).pdf"]

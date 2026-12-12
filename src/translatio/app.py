@@ -134,12 +134,23 @@ def list_projects():
 
 
 @app.post("/api/projects")
-async def create_project(file: UploadFile = File(...), meta: str = Form("{}")):
+async def create_project(file: UploadFile = File(...), meta: str = Form("{}"),
+                         extras: list[UploadFile] = File(default=[])):
+    """A new project from its original; ``extras`` are what a bundle carries
+    beside its text: the pagination sidecar and the PDF with the pages."""
     name = Path(file.filename or "source.pdf").name
     if not name.lower().endswith(ACCEPTED):
         raise HTTPException(415, "Translatio reads PDF, EPUB, DOCX, Markdown, text and Kindle (AZW3, MOBI) files")
+    for extra in extras:
+        if not (extra.filename or "").lower().endswith((".json", ".pdf")):
+            raise HTTPException(415, f"{extra.filename}: a bundle carries a pagination sidecar (.json) or a PDF beside its text")
     content = await file.read()
     p = Project.create(settings.root(), name, content, meta=json.loads(meta or "{}"))
+    for extra in extras:
+        try:
+            p.attach(extra.filename or "", await extra.read())
+        except ProjectError as e:
+            p.log("attach_refused", file=extra.filename, reason=str(e))
     pipeline.take_metadata(p)
     library = settings.calibre_library()
     if library:
@@ -150,6 +161,18 @@ async def create_project(file: UploadFile = File(...), meta: str = Form("{}")):
         if len(found) == 1:
             p.set_calibre(found[0], fill=True)
     return p.summary()
+
+
+@app.post("/api/projects/{pid}/attach")
+async def attach(pid: str, file: UploadFile = File(...)):
+    """A file of the bundle given after the original: its pagination sidecar
+    or the PDF with the original's pages."""
+    p = _project(pid)
+    try:
+        kind = p.attach(file.filename or "", await file.read())
+    except ProjectError as e:
+        raise HTTPException(400, str(e))
+    return {**p.summary(), "attached": kind}
 
 
 @app.get("/api/projects/{pid}/calibre")
@@ -218,7 +241,7 @@ def close_stage(pid: str, stage: str, body: StageMove):
         raise HTTPException(400, "unknown next stage")
     if stage == preparation.STAGE and p.latest(stage):
         preparation.write_briefing(p)
-    p.close_stage(stage, body.next)
+    p.close_stage(stage, body.next if body.next is not None else p.next_stage(stage))
     return p.summary()
 
 
@@ -344,15 +367,15 @@ def delete_note(pid: str, nid: str):
 @app.get("/api/projects/{pid}/pages")
 def get_pages(pid: str):
     p = _project(pid)
-    return pages.info(p.original_path, pipeline.sidecar(p))
+    return pages.info(p.pages_source, pipeline.sidecar(p))
 
 
 @app.get("/api/projects/{pid}/pages/{pos}.png")
 def get_page(pid: str, pos: int, w: int = 900):
     p = _project(pid)
-    if not pages.has_pages(p.original_path):
+    if not pages.has_pages(p.pages_source):
         raise HTTPException(404, "the source has no page images")
-    return FileResponse(pages.render(p.original_path, pos, w, pid), media_type="image/png",
+    return FileResponse(pages.render(p.pages_source, pos, w, pid), media_type="image/png",
                         headers={"Cache-Control": "max-age=3600"})
 
 
@@ -377,9 +400,9 @@ def adopt_page_label(pid: str, body: PageLabel):
 def get_layout(pid: str, stage: str = "master"):
     p = _project(pid)
     text = p.working_text(_versioned(stage))
-    if not text or not pages.has_pages(p.original_path):
+    if not text or not pages.has_pages(p.pages_source):
         return []
-    return pages.layout(p.original_path, text, pipeline.sidecar(p),
+    return pages.layout(p.pages_source, text, pipeline.sidecar(p),
                         stage + ":" + p.data["working"].get(stage, {}).get("sha", ""))
 
 
@@ -401,7 +424,7 @@ class Pages(BaseModel):
 
 
 def _correction_pages(p: Project, body: Pages) -> list[str]:
-    if not pages.has_pages(p.original_path):
+    if not pages.has_pages(p.pages_source):
         raise HTTPException(400, "the source has no page images to correct against")
     text = p.working_text("master")
     labels = correction.page_labels(text)
@@ -469,7 +492,7 @@ def preparation_prepare(pid: str):
 def preparation_plan(pid: str):
     p = _project(pid)
     return {**preparation.load_plan(p), "master_moved": preparation.master_moved(p),
-            "label": preparation.label_for(p.data.get("target_lang", "")),
+            "label": preparation.label_for(p.target_lang),
             "glossaries": preparation.glossaries(p)}
 
 
@@ -711,14 +734,17 @@ def _production_state(p: Project, lang: str) -> dict:
     """The order, what it makes, and what was made, each file with whether it
     is still there and still the translation's present version."""
     try:
-        version, text = production.translation(p)
+        stage, version, text = production.taken_text(p)
     except ProjectError as e:
-        return {"ready": False, "reason": str(e)}
+        return {"ready": False, "reason": str(e), "translates": p.translates}
     o = production.order(p)
-    made = [{**m, "exists": Path(m["path"]).is_file(), "current": m["version"] == version}
+    # A file made before production named its stage was made from the translation.
+    made = [{**m, "stage": m.get("stage", "translation"), "exists": Path(m["path"]).is_file(),
+             "current": m.get("stage", "translation") == stage and m["version"] == version}
             for m in production.made(p)]
-    return {"ready": True, "version": version, "enrichments": production.enrichments(text),
-            "original_is_pdf": production.original_is_pdf(p), "order": o, "plan": production.plan(p, o, lang),
+    return {"ready": True, "stage": stage, "version": version, "translates": p.translates,
+            "enrichments": production.enrichments(text),
+            "has_pages": production.has_pages(p), "order": o, "plan": production.plan(p, o, lang),
             "made": made, "folder": str(settings.output_dir())}
 
 
@@ -742,7 +768,7 @@ class ProductionRun(BaseModel):
 def production_run(pid: str, body: ProductionRun):
     p = _project(pid)
     try:
-        production.translation(p)
+        production.taken_text(p)
         if not production.plan(p, production.order(p), body.lang):
             raise ProjectError("the order makes no file")
         job = jobs.start("production", pid, lambda j: production.run(p, j, body.lang))

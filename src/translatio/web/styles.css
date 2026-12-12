@@ -333,3 +333,6 @@ pre.briefing { white-space: pre-wrap; font: 12px/1.5 var(--mono); background: va
 .production .error-card { border-color: var(--error); background: var(--error-bg); }
 .production code { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
 .production .form > label { align-self: start; padding-top: 4px; }
+.stagebar .skipped { opacity: .45; }
+.stagebar .skipped .dot { border-style: dashed; }
+.mini-stages .skipped { background: transparent; border: 1px dashed var(--line); }

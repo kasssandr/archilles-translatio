@@ -239,7 +239,7 @@ def scan(project: Project, job: Job) -> dict:
     conf = s["providers"][task["provider"]]
     text = project.working_text(STAGE)
     src = _lang_name(project.data.get("source_lang"))
-    tgt = _lang_name(project.data.get("target_lang"))
+    tgt = _lang_name(project.target_lang)
     system = SCAN.format(src=src, tgt=tgt)
     plan = load_plan(project)
     glossary.seed(plan, text, glossaries(project))      # decided before: not searched again
@@ -392,7 +392,7 @@ def apply(project: Project) -> dict:
     """Protect every passage and put the wanted translations beside them, in a
     new version of the source text. Repeatable."""
     plan = load_plan(project)
-    lab = label_for(project.data.get("target_lang", ""))
+    lab = label_for(project.target_lang)
     text = project.working_text(STAGE)
     done = missing = 0
     for p in plan["passages"]:
@@ -433,9 +433,9 @@ def briefing(project: Project, plan: dict | None = None) -> str:
     from scriptor.reflow.translation import BRIEFING
 
     plan = plan or load_plan(project)
-    tgt = _lang_name(project.data.get("target_lang"))
+    tgt = _lang_name(project.target_lang)
     src = _lang_name(project.data.get("source_lang"))
-    lab = label_for(project.data.get("target_lang", ""))
+    lab = label_for(project.target_lang)
     parts = [BRIEFING.rstrip(), "",
              f"Source language: {src}. Target language: {tgt}.",
              "",

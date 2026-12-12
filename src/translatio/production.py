@@ -1,10 +1,14 @@
-"""Stage 5, production: the translation set as the person orders it, by Scriptor.
+"""Stage 5, production: the text set as the person orders it, by Scriptor.
+
+The text is the translation; in a project that does not translate
+(``Project.translates``) it is the source text, where its stage is closed and
+it carries the enrichments of a study edition, or else the master.
 
 An order is one choice or more on each of three axes (docs/GLOSSARY.md):
 which text (reading or study edition), how a PDF is set (page for page,
 reflow, tablet, parallel text) and which files (Markdown, PDF, EPUB, Word).
 Every file is
-made by Scriptor from the translation as it stands at its last version, and
+made by Scriptor from the text as it stands at its last version, and
 lands in the output folder of the settings under a name that says what it is.
 
 Before Scriptor sets it, the translation's header is completed: its own title
@@ -51,13 +55,36 @@ _BLOCK = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 
 # ----- the text --------------------------------------------------------------
 
-def translation(p: Project) -> tuple[int, str]:
-    """The translation's version to set and its text: the one its stage was
-    closed with (taking in what was changed after the close), else its latest."""
-    n = p.taken_version("translation")
+_DNT = re.compile(r"</?dnt>")
+
+
+def text_stage(p: Project) -> str:
+    """The stage whose text production sets: the translation; without one,
+    the source text where its stage is closed, else the master."""
+    if p.translates:
+        return "translation"
+    if p.stage("preparation")["status"] == "done" and p.taken_version("preparation"):
+        return "preparation"
+    return "master"
+
+
+def taken_text(p: Project) -> tuple[str, int, str]:
+    """The stage, version and text production sets: the version the stage
+    was closed with (taking in what was changed after the close), else its
+    latest. The source text's protection marks are taken out: they are for a
+    translator, and nothing is translated."""
+    stage = text_stage(p)
+    n = p.taken_version(stage)
     if not n:
-        raise ProjectError("there is no translation yet")
-    return n, p.read_version("translation", n).replace("\r\n", "\n")
+        raise ProjectError("there is no translation yet" if stage == "translation" else "there is no master yet")
+    body = p.read_version(stage, n).replace("\r\n", "\n")
+    return stage, n, _DNT.sub("", body) if stage == "preparation" else body
+
+
+def translation(p: Project) -> tuple[int, str]:
+    """The version production sets and its text (``taken_text``)."""
+    _, n, body = taken_text(p)
+    return n, body
 
 
 def _fields(text: str) -> tuple[list[tuple[str, list[str]]], str]:
@@ -120,7 +147,7 @@ def prepared(p: Project, text: str, title: str) -> str:
     own = _value(fields, "title")
     title = title or (own if own and own != original_title else "")
     put: dict[str, str] = {"title": title or original_title, "original_title": original_title,
-                           "language": d.get("target_lang") or "",
+                           "language": p.target_lang,
                            "original_language": d.get("source_lang") or ""}
     extra: dict[str, str] = {}
     if d.get("author") and "author" not in have:
@@ -134,9 +161,11 @@ def prepared(p: Project, text: str, title: str) -> str:
             extra = {**calibre.details(library, book), **extra}
         except Exception:                      # a citation without them is still one
             pass
-    if d.get("source_lang") and d.get("target_lang") and d["source_lang"] != d["target_lang"]:
+    if p.translates:
         # The colophon says it is a translation, and one made with the help of AI.
-        extra["translated_with"] = ", ".join([tool(p), *models(p, body)])
+        # One handed in without naming its tool claims none.
+        if made_with := [x for x in (tool(p), *models(p, body)) if x]:
+            extra["translated_with"] = ", ".join(made_with)
     put.update({k: v for k, v in extra.items() if k not in have and v})
     out, done = [], set()
     for key, lines in fields:
@@ -164,9 +193,23 @@ def published_in(value: str) -> dict[str, str]:
     return {"journal": re.sub(r"^in:\s*", "", v, flags=re.I)}
 
 
+def _handed_in(p: Project) -> dict | None:
+    """What a translation handed in from the terminal (``translatio put``)
+    says of itself in its version: the tool and the models it was made with,
+    where they were named. ``None`` for a translation made here."""
+    n = p.taken_version("translation") or 0
+    # An edit by hand keeps what the text was made with: the last version
+    # that was not one decides.
+    made = [v for v in p.versions("translation") if v["n"] <= n and v.get("author") not in ("human", "external")]
+    return made[-1] if made and made[-1].get("author") == "terminal" else None
+
+
 def tool(p: Project) -> str:
-    """The tool the translation was made with: Translatio, or the
-    Archillator for a translation read in from it."""
+    """The tool the translation was made with: Translatio, the Archillator
+    for a translation read in from it, or the one a translation handed in
+    names."""
+    if (handed := _handed_in(p)) is not None:
+        return handed.get("tool") or ""
     path = p.dir / "translation" / "run.json"
     if path.is_file():
         return json.loads(path.read_text(encoding="utf-8")).get("tool") or "Translatio"
@@ -176,6 +219,8 @@ def tool(p: Project) -> str:
 def models(p: Project, body: str) -> list[str]:
     """The models whose words stand in the translation: the run's, and that
     of a paragraph translated anew whose wording was kept."""
+    if (handed := _handed_in(p)) is not None:
+        return [m.strip() for m in (handed.get("models") or "").split(",") if m.strip()]
     path = p.dir / "translation" / "run.json"
     if not path.is_file():
         return []
@@ -225,9 +270,18 @@ def original_is_pdf(p: Project) -> bool:
     return p.original_path.suffix.lower() == ".pdf" and p.original_path.is_file()
 
 
+def has_pages(p: Project) -> bool:
+    """Whether the settings that keep the original's pages can be made: there
+    is a PDF with them, and for an original that is not that PDF, the
+    pagination that says which page of it carries which page mark."""
+    if p.pages_pdf is None:
+        return False
+    return original_is_pdf(p) or (p.dir / "master" / "pagination.json").is_file()
+
+
 def default_order(p: Project) -> dict:
     try:
-        title = guess_title(translation(p)[1])
+        title = guess_title(taken_text(p)[2])
     except ProjectError:
         title = ""
     return {"texts": ["reading"], "settings": ["reflow"], "files": ["pdf"],
@@ -284,7 +338,7 @@ def base_name(p: Project, o: dict, text: str) -> str:
 def plan(p: Project, o: dict, lang: str = "en") -> list[dict]:
     """The files an order makes, each with its name and how Scriptor makes it."""
     lab = LABELS.get(lang, LABELS["en"])
-    _, text = translation(p)
+    stage, _, text = taken_text(p)
     surname = _surname(p.data.get("author") or "")
     base = base_name(p, o, text)
     # Where the text carries no enrichments, both editions are the same text:
@@ -294,6 +348,8 @@ def plan(p: Project, o: dict, lang: str = "en") -> list[dict]:
     out: list[dict] = []
     if "md" in o["files"]:
         out.append({"kind": "md", "name": f"{base}.md"})
+    if "md" in o["files"] and stage != "master":
+        # Set from the master itself, the Markdown above is the master already.
         orig = _safe(_original_title(p, text))
         out.append({"kind": "master", "name": f"{surname} - {orig} ({lab['master']}).md" if surname
                     else f"{orig} ({lab['master']}).md"})
@@ -302,7 +358,7 @@ def plan(p: Project, o: dict, lang: str = "en") -> list[dict]:
             continue
         for tx in texts:
             for st in (o["settings"] if kind == "pdf" else [None]):
-                if st in PAGED and not original_is_pdf(p):
+                if st in PAGED and not has_pages(p):
                     continue
                 parts = [lab[tx]] if named else []
                 if st:
@@ -326,7 +382,7 @@ def _command(item: dict, src: Path, dest: Path, p: Project, o: dict) -> list[str
         elif st == "tablet":
             cmd += ["--profile", "tablet"]
         elif st == "parallel":
-            cmd += ["--profile", "parallel", "--original", str(p.original_path), "--overrun", o["overrun"]]
+            cmd += ["--profile", "parallel", "--original", str(p.pages_pdf), "--overrun", o["overrun"]]
         return cmd
     return cmd + [item["kind"], str(src), "--out", str(dest), "--enrichments", mode]
 
@@ -350,7 +406,7 @@ def run(p: Project, job: Job, lang: str = "en") -> dict:
     items = plan(p, o, lang)
     if not items:
         raise ProjectError("the order makes no file")
-    version, text = translation(p)
+    stage, version, text = taken_text(p)
     folder = settings.output_dir()
     work = _dir(p) / "work"
     shutil.rmtree(work, ignore_errors=True)
@@ -379,11 +435,11 @@ def run(p: Project, job: Job, lang: str = "en") -> dict:
             failed.append({"name": item["name"], "error": str(e)[-600:]})
             job.emit("output", line=f"  failed: {str(e).splitlines()[-1] if str(e) else e}")
             continue
-        done.append({**item, "path": str(dest), "version": version, "made": now(),
+        done.append({**item, "path": str(dest), "stage": stage, "version": version, "made": now(),
                      "bytes": dest.stat().st_size})
     _record(p, done)
     p.log("production", made=[d["name"] for d in done], failed=[f["name"] for f in failed],
-          version=version, folder=str(folder))
+          stage=stage, version=version, folder=str(folder))
     return {"made": [d["name"] for d in done], "failed": failed, "folder": str(folder)}
 
 

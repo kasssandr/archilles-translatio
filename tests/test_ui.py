@@ -543,3 +543,42 @@ def test_production_stage(server, client, env, engine, monkeypatch):
         browser.close()
         assert errors == []
     assert (env / "projects" / "Output" / "Der Tempel.epub").is_file()
+
+
+@pytest.mark.parametrize("engine", ENGINES[:1])
+def test_a_bundle_without_translation_in_the_interface(server, env, engine):
+    """A bundle dropped as three files: the intake shows its PDF and
+    pagination, the translation stage drops out, and production sets the
+    master page for page."""
+    from test_untranslated import _bundle
+    from fastapi.testclient import TestClient
+    from translatio.app import app
+    b = _bundle(TestClient(app, headers={"X-Translatio": "1"}), env)
+    with pw_api.sync_playwright() as pw:
+        browser = getattr(pw, engine).launch()
+        page = browser.new_page()
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("localStorage.setItem('translatio.lang', 'de')")
+        page.goto(server + "/#/")
+        page.set_input_files("input[type=file]", [str(b / "Sample Article.md"), str(b / "Sample Article.md.pagination.json"),
+                                                   str(b / "Sample Article.pdf")])
+        page.wait_for_url("**/intake")
+        page.get_by_text("PDF mit den Seiten").wait_for()
+        assert page.get_by_text("Sample Article.pdf").count() and page.get_by_text("vorhanden").count()
+        assert page.get_by_text("Es wird nicht übersetzt").count()
+        assert "skipped" in page.locator(".stagebar a", has_text="Übersetzung").get_attribute("class")
+        pid = page.url.split("/p/")[1].split("/")[0]
+        c = TestClient(app, headers={"X-Translatio": "1"})
+        wait(c, c.post(f"/api/projects/{pid}/scriptor").json()["id"])
+        c.post(f"/api/projects/{pid}/stages/intake/close", json={"next": "master"})
+        page.goto(server + f"/#/p/{pid}/master")
+        page.wait_for_selector(".cm-content")
+        page.locator("button.primary", has_text="abschließen").first.click()
+        assert page.locator(".modal select").input_value() == "production"
+        page.get_by_text("Abschließen und weiter").click()
+        page.wait_for_url("**/production")
+        page.get_by_text("Gesetzt wird: Master, Fassung").wait_for()
+        assert page.locator("label.check", has_text="Seitengetreu").locator("input").is_enabled()
+        assert not errors, errors
+        browser.close()
