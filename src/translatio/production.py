@@ -35,6 +35,12 @@ SETTINGS = ("page_for_page", "reflow", "tablet", "parallel")
 # The settings' names until 2026-12; an order saved then is read with these.
 RENAMED = {"reference": "page_for_page", "synopsis": "parallel"}
 FILES = ("md", "pdf", "epub", "docx")
+# The design of a PDF, its face and the paper of a reflowed one (Scriptor:
+# --design, --font, --paper); "auto" leaves the design to the text and the
+# settings, the face to the design.
+DESIGNS = ("auto", "ornamented", "plain")
+FONTS = ("auto", "garamond", "libertinus", "noto", "gentium")
+PAPERS = ("octavo", "a5", "a4", "letter")
 OVERRUNS = ("extended", "extra")
 MARKS = ("margin", "inline")
 # Settings that keep the original's pages, and so need its PDF.
@@ -44,10 +50,12 @@ PAGED = ("page_for_page", "tablet", "parallel")
 LABELS = {
     "en": {"reading": "reading edition", "study": "study edition", "page_for_page": "page for page",
            "reflow": "reflow", "tablet": "tablet", "parallel": "parallel text", "master": "master",
-           "extended": "extended pages", "extra": "extra pages"},
+           "extended": "extended pages", "extra": "extra pages",
+           "a5": "A5", "a4": "A4 working copy", "letter": "Letter working copy"},
     "de": {"reading": "Leseausgabe", "study": "Studienausgabe", "page_for_page": "seitengetreu",
            "reflow": "Neuumbruch", "tablet": "Tablet", "parallel": "Synopse", "master": "Master",
-           "extended": "verlängerte Seiten", "extra": "Zusatzseiten"},
+           "extended": "verlängerte Seiten", "extra": "Zusatzseiten",
+           "a5": "A5", "a4": "A4-Arbeitsexemplar", "letter": "Letter-Arbeitsexemplar"},
 }
 
 _BLOCK = re.compile(r"\A---\n(.*?)\n---\n", re.S)
@@ -285,7 +293,8 @@ def default_order(p: Project) -> dict:
     except ProjectError:
         title = ""
     return {"texts": ["reading"], "settings": ["reflow"], "files": ["pdf"],
-            "overrun": "extra", "marks": "margin", "title": title}
+            "overrun": "extra", "marks": "margin", "title": title,
+            "design": "auto", "font": "auto", "paper": "octavo"}
 
 
 def order(p: Project) -> dict:
@@ -306,6 +315,9 @@ def save_order(p: Project, new: dict) -> dict:
         o["overrun"] = "extra"
     if o["marks"] not in MARKS:
         o["marks"] = "margin"
+    for key, known in (("design", DESIGNS), ("font", FONTS), ("paper", PAPERS)):
+        if o[key] not in known:
+            o[key] = known[0]
     o["title"] = str(o.get("title") or "").strip()
     (_dir(p) / "order.json").write_text(json.dumps(o, indent=1, ensure_ascii=False), encoding="utf-8")
     return o
@@ -366,19 +378,41 @@ def plan(p: Project, o: dict, lang: str = "en") -> list[dict]:
                 if st == "parallel":
                     # The two forms are two files: one does not replace the other.
                     parts.append(lab[o["overrun"]])
+                if st == "reflow" and o["paper"] != "octavo":
+                    parts.append(lab[o["paper"]])
                 suffix = f" ({', '.join(parts)})" if parts else ""
                 out.append({"kind": kind, "text": tx, "setting": st, "name": f"{base}{suffix}.{kind}"})
     return out
+
+
+def is_essay(text: str) -> bool:
+    """A text of one chapter at most, as Scriptor tells an essay from a book:
+    at most one heading of the first rank outside its front matter."""
+    _, body = _fields(text)
+    body = re.sub(r"\[region: front-matter\].*?(?=\[region: |\Z)", "", body, flags=re.S)
+    return len(re.findall(r"^# ", body, re.M)) <= 1
+
+
+def design(o: dict, text: str) -> str:
+    """The design a PDF of the order is set in: the order's, or where it
+    leaves it to the text, the one the settings give an essay or a book."""
+    if o.get("design") in DESIGNS[1:]:
+        return o["design"]
+    chosen = settings.load().get("design") or {}
+    return chosen.get("essay" if is_essay(text) else "book") or ("plain" if is_essay(text) else "ornamented")
 
 
 def _command(item: dict, src: Path, dest: Path, p: Project, o: dict) -> list[str]:
     cmd = [sys.executable, "-m", "scriptor"]
     mode = "none" if item["text"] == "reading" else "notes"
     if item["kind"] == "pdf":
-        cmd += ["typeset", str(src), "--out", str(dest), "--enrichments", mode]
+        cmd += ["typeset", str(src), "--out", str(dest), "--enrichments", mode,
+                "--design", design(o, src.read_text(encoding="utf-8"))]
+        if o.get("font", "auto") != "auto":
+            cmd += ["--font", o["font"]]
         st = item["setting"]
         if st == "reflow":
-            cmd += ["--flow", "--marks", o["marks"]]
+            cmd += ["--flow", "--marks", o["marks"], "--paper", o.get("paper", "octavo")]
         elif st == "tablet":
             cmd += ["--profile", "tablet"]
         elif st == "parallel":

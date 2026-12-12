@@ -39,6 +39,9 @@ DEFAULTS: dict = {
     # USD per million tokens [input, output], entered by the user; without a
     # price the estimate shows tokens only.
     "prices": {},
+    # The design production sets a PDF in where its order leaves it to the
+    # text: an essay (one chapter at most) and a book (docs/GLOSSARY.md).
+    "design": {"essay": "plain", "book": "ornamented"},
 }
 
 _lock = threading.Lock()
