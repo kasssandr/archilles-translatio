@@ -119,6 +119,33 @@ The view of stage 4 that sets the source text beside the translation, paragraph 
 paragraph, is the *parallel view*, *Synopse*; where it must be told apart from the setting,
 the second is the *parallel text (PDF)*, *Synopse (PDF)*.
 
+### Design
+
+How a PDF is set, beside which text and which setting (Scriptor: `--design`, `--font`,
+`--paper`). *Ausstattung* is the publisher's word for a book's typographic dress.
+
+| Code | English | Deutsch | Meaning |
+|---|---|---|---|
+| `design` | design | Ausstattung | the dress of the PDF |
+| `ornamented` | ornamented | Schmuck | as a book is set: centred heads in spaced small capitals, a chapter's opening words in small capitals, a vignette at the end, a title between fine rules |
+| `plain` | plain | Sachlich | as a journal sets an essay: heads flush left in semibold, the page number at the outer edge, nothing added |
+| `auto` | as the text asks | nach dem Text | an essay (one chapter at most) plain, a book ornamented, unless the settings say otherwise |
+
+*Ornate* would say too much: overladen. The typeface, *Schrift* (`font`), is EB Garamond
+(`garamond`), Libertinus Serif (`libertinus`), Noto Serif (`noto`) or Gentium Book Plus
+(`gentium`); by default Garamond when ornamented and Noto Serif when plain. A reflowed PDF
+has a paper, *Format* (`paper`):
+
+| Code | English | Deutsch | Meaning |
+|---|---|---|---|
+| `octavo` | octavo | Oktav | 150 × 225 mm, the scholarly book |
+| `a5` | A5 | A5 | 148 × 210 mm, printed as a booklet on A4 |
+| `a4` | A4 working copy | A4-Arbeitsexemplar | a line of some seventy characters, the rest a wide outer margin for notes by hand |
+| `letter` | Letter working copy | Letter-Arbeitsexemplar | the same on US Letter |
+
+The settings that keep the original's pages keep their size too. A file's name says the paper
+where it is not octavo: `… (Neuumbruch, A4-Arbeitsexemplar).pdf`.
+
 ### File
 
 | Code | English | Deutsch | Meaning |

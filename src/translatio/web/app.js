@@ -261,6 +261,15 @@ async function productionView(p) {
           checks("settings", ["page_for_page", "reflow", "tablet", "parallel"], (v) => t("set_" + v), paged, (v) => t("set_" + v + "_hint")),
           state.has_pages ? null : h("div", { class: "small muted" }, t("out_needs_pdf"))),
         o.settings.includes("reflow") ? [h("label", {}, t("out_marks")), h("div", {}, choice("marks", ["margin", "inline"], (v) => t("marks_" + v)))] : null,
+        o.settings.includes("reflow") ? [h("label", {}, t("out_paper")), h("div", {}, choice("paper", ["octavo", "a5", "a4", "letter"], (v) => t("paper_" + v)))] : null,
+        h("label", {}, t("out_design")), h("div", {},
+          choice("design", ["auto", "ornamented", "plain"], (v) => v === "auto"
+            ? t("design_auto", { kind: t(state.essay ? "kind_essay" : "kind_book"), design: t("design_" + state.design) })
+            : t("design_" + v)),
+          h("div", { class: "small muted" }, t("design_hint"))),
+        h("label", {}, t("out_font")), h("div", {},
+          choice("font", ["auto", "garamond", "libertinus", "noto", "gentium"], (v) => v === "auto"
+            ? t("font_auto", { font: t(state.design === "plain" ? "font_noto" : "font_garamond") }) : t("font_" + v))),
         o.settings.includes("parallel") && state.has_pages ? [h("label", {}, t("out_overrun")), h("div", {}, choice("overrun", ["extra", "extended"], (v) => t("overrun_" + v)))] : null,
         h("label", {}, t("out_files")), checks("files", ["md", "pdf", "epub", "docx"], (v) => t("file_" + v))),
       h("h2", {}, t("out_plan")),
@@ -1486,6 +1495,9 @@ async function settingsView() {
   const root = h("input", { value: s.root, style: "width:100%" });
   const outDir = h("input", { value: s.output_dir || "", style: "width:100%" });
   const calibreLib = h("input", { value: s.calibre_library || "", style: "width:100%" });
+  const designSel = (kind) => h("select", {}, ["ornamented", "plain"].map((v) =>
+    h("option", { value: v, selected: ((s.design || {})[kind] || (kind === "essay" ? "plain" : "ornamented")) === v }, t("design_" + v))));
+  const designEssay = designSel("essay"), designBook = designSel("book");
   const theme = h("select", {}, ["system", "light", "dark"].map((v) => h("option", { value: v, selected: (localStorage.getItem("translatio.theme") || "system") === v }, t("theme_" + v))));
   const keys = {}, bases = {};
   const provRows = ["gemini", "anthropic", "openai", "deepl"].flatMap((pv) => {
@@ -1511,6 +1523,9 @@ async function settingsView() {
     h("h2", {}, t("s_projects")), h("div", { class: "card" }, root),
     h("h2", {}, t("s_output")), h("div", { class: "card" }, outDir, h("div", { class: "small muted" }, t("s_output_hint"))),
     h("h2", {}, t("s_calibre")), h("div", { class: "card" }, calibreLib, h("div", { class: "small muted" }, t("s_calibre_hint"))),
+    h("h2", {}, t("s_design")), h("div", { class: "card form" },
+      h("label", {}, t("kind_essay")), designEssay, h("label", {}, t("kind_book")), designBook,
+      h("div", { class: "small muted", style: "grid-column: 1 / -1" }, t("s_design_hint"))),
     h("h2", {}, t("s_interface")), h("div", { class: "card form" }, h("label", {}, t("s_theme")), theme),
     h("h2", {}, t("s_providers")), h("div", { class: "card form" }, provRows),
     h("h2", {}, t("s_tasks")), h("div", { class: "card form" }, taskRows),
@@ -1524,7 +1539,8 @@ async function settingsView() {
       const pr = {};
       for (const line of prices.value.split("\n")) { const [m, i, o] = line.trim().split(/\s+/); if (m && !isNaN(+i) && !isNaN(+o)) pr[m] = [+i, +o]; }
       try {
-        await api.put("/api/settings", { root: root.value.trim(), output_dir: outDir.value.trim(), calibre_library: calibreLib.value.trim(), providers, tasks, prices: pr });
+        await api.put("/api/settings", { root: root.value.trim(), output_dir: outDir.value.trim(), calibre_library: calibreLib.value.trim(), providers, tasks, prices: pr,
+          design: { essay: designEssay.value, book: designBook.value } });
         applyTheme(theme.value);
         toast(t("saved")); route();
       } catch (e) { fail(e); }

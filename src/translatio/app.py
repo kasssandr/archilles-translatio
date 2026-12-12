@@ -744,6 +744,7 @@ def _production_state(p: Project, lang: str) -> dict:
             for m in production.made(p)]
     return {"ready": True, "stage": stage, "version": version, "translates": p.translates,
             "enrichments": production.enrichments(text),
+            "essay": production.is_essay(text), "design": production.design(o, text),
             "has_pages": production.has_pages(p), "order": o, "plan": production.plan(p, o, lang),
             "made": made, "folder": str(settings.output_dir())}
 

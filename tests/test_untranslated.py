@@ -76,6 +76,8 @@ def test_a_bundle_goes_from_master_to_production(client, env):
     assert 'language: "en"' in md and "translated_with" not in md
     colophon = pymupdf.open(out / "Sample Article (Neuumbruch).pdf")[1].get_text()
     assert "Original: " in colophon and "Translated" not in colophon
+    # An essay is set plain, and the colophon names its face.
+    assert "Noto Serif" in " ".join(colophon.split())
 
 
 def test_a_bundle_file_given_later(client, env):
@@ -149,3 +151,34 @@ def test_a_translation_handed_in_without_its_tool_claims_none(env):
     assert production.tool(p) == "" and production.models(p, "") == []
     header = production.prepared(p, production.taken_text(p)[2], "")
     assert "translated_with" not in header and 'original_language: "it"' in header
+
+
+def test_the_order_chooses_design_font_and_paper(env, monkeypatch):
+    from pathlib import Path
+
+    from translatio import production, settings
+    from translatio.project import Project
+    p = Project.create(settings.root(), "a.md", b"x", meta={"source_lang": "de"})
+    p.close_stage("intake", "master")
+    essay = "# Titel\n\nText.\n"
+    book = "# Eins\n\nText.\n\n# Zwei\n\nText.\n"
+    p.add_version("master", essay, author="t")
+    p.close_stage("master")
+    o = production.save_order(p, {"design": "baroque", "font": "auto", "paper": "a4", "settings": ["reflow", "tablet"]})
+    assert o["design"] == "auto" and o["paper"] == "a4"
+    assert production.is_essay(essay) and not production.is_essay(book)
+    assert production.design(o, essay) == "plain" and production.design(o, book) == "ornamented"
+    settings.save({"design": {"essay": "ornamented"}})
+    assert production.design(o, essay) == "ornamented" and production.design(o, book) == "ornamented"
+    assert production.design(dict(o, design="plain"), book) == "plain"
+
+    names = [i["name"] for i in production.plan(p, o, "de")]
+    assert names == ["Titel (Neuumbruch, A4-Arbeitsexemplar).pdf"]       # no pages: no tablet
+    src = env / "s.md"
+    src.write_text(essay, encoding="utf-8")
+    item = {"kind": "pdf", "text": "reading", "setting": "reflow"}
+    cmd = production._command(item, src, Path("x.pdf"), p, dict(o, font="gentium"))
+    assert cmd[cmd.index("--design") + 1] == "ornamented" and cmd[cmd.index("--font") + 1] == "gentium"
+    assert cmd[cmd.index("--paper") + 1] == "a4"
+    cmd = production._command(dict(item, setting="tablet"), src, Path("x.pdf"), p, o)
+    assert "--paper" not in cmd and "--font" not in cmd
