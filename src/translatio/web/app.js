@@ -40,10 +40,15 @@ function setTop(project, stage) {
   bar.innerHTML = "";
   if (!project) return;
   for (const s of STAGES) {
-    const st = project.stages[s].status;
+    const st = shownStatus(project, s);
     bar.append(h("a", { href: `#/p/${project.id}/${s}`, class: `${st} ${s === stage ? "current" : ""}`,
       title: t("status_" + st) }, h("span", { class: "dot" }), t("stage_" + s)));
   }
+}
+
+// A project that does not translate has no part for the translation stage.
+function shownStatus(p, s) {
+  return s === "translation" && p.translates === false && p.stages[s].status === "todo" ? "skipped" : p.stages[s].status;
 }
 
 // ----- router ----------------------------------------------------------------
@@ -77,25 +82,32 @@ window.addEventListener("DOMContentLoaded", async () => {
 async function projectsView() {
   setTop(null);
   const list = await api.get("/api/projects");
-  const input = h("input", { type: "file", accept: ".pdf,.epub,.docx,.md,.markdown,.txt,.azw3,.azw,.mobi", hidden: true,
-    onchange: () => input.files[0] && upload(input.files[0]) });
+  const input = h("input", { type: "file", multiple: true, accept: ".pdf,.epub,.docx,.md,.markdown,.txt,.azw3,.azw,.mobi,.json", hidden: true,
+    onchange: () => input.files.length && upload([...input.files]) });
   const drop = h("div", { class: "dropzone" }, `${t("drop_pdf")} `,
     h("a", { href: "#", onclick: (e) => { e.preventDefault(); input.click(); } }, t("choose_file")), input);
   drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
   drop.ondragleave = () => drop.classList.remove("over");
-  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); const f = e.dataTransfer.files[0]; if (f) upload(f); };
+  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); if (e.dataTransfer.files.length) upload([...e.dataTransfer.files]); };
 
   const rows = list.length ? list.slice().reverse().map((p) => h("a", { class: "project-row", href: `#/p/${p.id}` },
     h("div", {}, h("div", { class: "title" }, p.title),
-      h("div", { class: "small muted" }, [p.author, p.year, p.source_lang && p.target_lang ? `${p.source_lang} → ${p.target_lang}` : ""].filter(Boolean).join(" · "))),
-    h("div", { class: "mini-stages", title: STAGES.map((s) => `${t("stage_" + s)}: ${t("status_" + p.stages[s].status)}`).join("\n") },
-      STAGES.map((s) => h("span", { class: p.stages[s].status }))),
+      h("div", { class: "small muted" }, [p.author, p.year, p.source_lang && p.target_lang ? `${p.source_lang} → ${p.target_lang}` : p.source_lang].filter(Boolean).join(" · "))),
+    h("div", { class: "mini-stages", title: STAGES.map((s) => `${t("stage_" + s)}: ${t("status_" + shownStatus(p, s))}`).join("\n") },
+      STAGES.map((s) => h("span", { class: shownStatus(p, s) }))),
   )) : [h("p", { class: "empty" }, t("no_projects"))];
   main.append(h("div", { class: "page" }, h("h1", {}, t("projects")), drop, h("div", { class: "projects" }, rows)));
 
-  async function upload(file) {
+  // Several files are a bundle: its text, its pagination sidecar and the PDF
+  // with its pages. The text is the file that is neither; a PDF alone is the original.
+  async function upload(files) {
+    const low = (f) => f.name.toLowerCase();
+    const text = files.find((f) => !low(f).endsWith(".json") && !low(f).endsWith(".pdf"))
+      || files.find((f) => low(f).endsWith(".pdf"));
+    if (!text) return toast(t("drop_pdf"), true);
     const fd = new FormData();
-    fd.append("file", file);
+    fd.append("file", text);
+    for (const f of files) if (f !== text) fd.append("extras", f);
     fd.append("meta", "{}");
     try { const p = await api.form("/api/projects", fd); location.hash = `#/p/${p.id}/intake`; } catch (e) { fail(e); }
   }
@@ -115,7 +127,7 @@ async function projectView(id, stage) {
 function closeStageDialog(p, stage, open = { errors: 0, questions: 0, notes: 0 }, before) {
   const idx = STAGES.indexOf(stage);
   const sel = h("select", {}, STAGES.filter((s) => s !== stage).map((s) =>
-    h("option", { value: s, selected: s === STAGES[idx + 1] }, t("stage_" + s))));
+    h("option", { value: s, selected: s === ((p.next && p.next[stage]) || STAGES[idx + 1]) }, t("stage_" + s))));
   modal((close) => h("div", {},
     h("h2", {}, t("close_stage_title", { stage: t("stage_" + stage) })),
     (open.errors || open.questions || open.notes) ? h("p", {}, t("close_open_items", open), " ", h("span", { class: "muted" }, t("close_anyway"))) : null,
@@ -137,7 +149,7 @@ async function intakeView(p) {
   const info = await api.get(`/api/projects/${p.id}/pages`).catch(() => null);
   const field = (key, hint) => {
     const inp = h("input", { value: p[key] || "", placeholder: hint || "" });
-    inp.onchange = () => api.patch(`/api/projects/${p.id}`, { [key]: inp.value }).then((np) => { Object.assign(p, np); setTop(p, "intake"); }).catch(fail);
+    inp.onchange = () => api.patch(`/api/projects/${p.id}`, { [key]: inp.value }).then((np) => { Object.assign(p, np); if (key.endsWith("_lang")) route(); else setTop(p, "intake"); }).catch(fail);
     return [h("label", {}, t(key)), inp];
   };
   const st = p.stages.intake.status;
@@ -148,11 +160,29 @@ async function intakeView(p) {
       h("label", {}, t("original_file")), h("div", {}, p.original.file, info && info.count ? h("span", { class: "muted" }, ` · ${info.count} ${t("pages")}`) : null),
       cal && cal.configured ? calibreRow(p, cal) : null,
       field("title"), field("author"), field("year"), field("published_in", t("published_in_hint")),
-      field("source_lang", t("lang_hint")), field("target_lang", t("lang_hint")))),
+      field("source_lang", t("lang_hint")), field("target_lang", t("target_lang_hint")),
+      ...(p.original.file.toLowerCase().endsWith(".pdf") ? [] : [
+        ...attachRow(p, "pages_pdf", ".pdf", p.pages_pdf),
+        ...attachRow(p, "pagination", ".json", p.pagination ? t("pagination_have") : null)]))),
+    p.translates ? null : h("p", { class: "muted" }, t("no_translation")),
     h("div", { class: "actions" },
       st === "done"
         ? h("button", { onclick: () => api.post(`/api/projects/${p.id}/stages/intake/open`).then(route).catch(fail) }, t("reopen_stage"))
         : h("button", { class: "primary", onclick: () => closeStageDialog(p, "intake") }, t("close_stage")))));
+}
+
+// A file of the bundle given after its text: the PDF with the pages or the
+// pagination sidecar.
+function attachRow(p, key, accept, have) {
+  const input = h("input", { type: "file", accept, hidden: true, onchange: async () => {
+    if (!input.files[0]) return;
+    const fd = new FormData();
+    fd.append("file", input.files[0]);
+    try { await api.form(`/api/projects/${p.id}/attach`, fd); route(); } catch (e) { fail(e); }
+  } });
+  return [h("label", {}, t(key)), h("div", {}, have || h("span", { class: "muted" }, t("attach_none")), " ",
+    h("button", { class: "small", onclick: () => input.click() }, t("attach")), input,
+    h("div", { class: "small muted" }, t(key + "_hint")))];
 }
 
 // The Calibre title of the source: found by file name at the upload, chosen
@@ -211,25 +241,27 @@ async function productionView(p) {
     const st = p.stages.production.status;
     page.append(h("h1", {}, t("stage_production")));
     if (!state.ready) {
-      page.append(h("p", { class: "empty" }, t("out_none")));
+      page.append(h("p", { class: "empty" }, t(state.translates === false ? "out_none_master" : "out_none")));
       return;
     }
     const o = state.order;
-    const paged = (v) => v !== "reflow" && !state.original_is_pdf;
+    const paged = (v) => v !== "reflow" && !state.has_pages;
+    const textOf = (s) => t("text_of_" + s);
     const title = h("input", { value: o.title || "", style: "width:100%" });
     title.onchange = () => save({ title: title.value });
     page.append(
       h("h2", {}, t("out_order")),
       h("div", { class: "card form" },
-        h("label", {}, t("out_title")), h("div", {}, title, h("div", { class: "small muted" }, t("out_title_hint"))),
+        state.translates ? null : [h("label", {}, t("out_text")), h("div", {}, t("out_text_from", { stage: textOf(state.stage), v: state.version }))],
+        h("label", {}, t(state.translates ? "out_title" : "out_title_own")), h("div", {}, title, h("div", { class: "small muted" }, t("out_title_hint"))),
         h("label", {}, t("out_text")), h("div", {},
           checks("texts", ["reading", "study"], (v) => t("text_" + v)),
           h("div", { class: "small muted" }, state.enrichments ? t("out_enrichments", { n: state.enrichments }) : t("out_no_enrichments"))),
         h("label", {}, t("out_setting")), h("div", {},
           checks("settings", ["page_for_page", "reflow", "tablet", "parallel"], (v) => t("set_" + v), paged, (v) => t("set_" + v + "_hint")),
-          state.original_is_pdf ? null : h("div", { class: "small muted" }, t("out_needs_pdf"))),
+          state.has_pages ? null : h("div", { class: "small muted" }, t("out_needs_pdf"))),
         o.settings.includes("reflow") ? [h("label", {}, t("out_marks")), h("div", {}, choice("marks", ["margin", "inline"], (v) => t("marks_" + v)))] : null,
-        o.settings.includes("parallel") && state.original_is_pdf ? [h("label", {}, t("out_overrun")), h("div", {}, choice("overrun", ["extra", "extended"], (v) => t("overrun_" + v)))] : null,
+        o.settings.includes("parallel") && state.has_pages ? [h("label", {}, t("out_overrun")), h("div", {}, choice("overrun", ["extra", "extended"], (v) => t("overrun_" + v)))] : null,
         h("label", {}, t("out_files")), checks("files", ["md", "pdf", "epub", "docx"], (v) => t("file_" + v))),
       h("h2", {}, t("out_plan")),
       h("div", { class: "card" },
@@ -248,9 +280,9 @@ async function productionView(p) {
       page.append(h("h2", {}, t("out_made")), h("div", { class: "card" }, h("ul", { class: "files" },
         state.made.slice().reverse().map((m) => h("li", {},
           m.exists ? h("a", { href: `${url}/file?name=${encodeURIComponent(m.name)}`, target: "_blank" }, m.name) : h("span", { class: "muted" }, m.name),
-          h("span", { class: "small muted" }, " · ", new Date(m.made).toLocaleString(), " · ", size(m.bytes), " · ", t("out_from", { v: m.version }),
+          h("span", { class: "small muted" }, " · ", new Date(m.made).toLocaleString(), " · ", size(m.bytes), " · ", t("out_from", { stage: textOf(m.stage), v: m.version }),
             m.exists ? "" : ` · ${t("out_missing")}`),
-          m.current ? null : h("span", { class: "small warn" }, " · ", t("out_outdated", { v: state.version })))))));
+          m.current ? null : h("span", { class: "small warn" }, " · ", t("out_outdated", { stage: textOf(state.stage), v: state.version })))))));
     }
     page.append(h("div", { class: "actions" }, st === "done"
       ? h("button", { onclick: () => api.post(`/api/projects/${p.id}/stages/production/open`).then(route).catch(fail) }, t("reopen_stage"))

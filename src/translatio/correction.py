@@ -130,7 +130,7 @@ def run(project: Project, labels: list[str], job: Job) -> dict:
         defs = _defs(new)
         refs = [n for n in dict.fromkeys(NOTE_REF.findall(sec)) if n in defs]
         notes_txt = "\n".join(defs[n][2] for n in refs)
-        png = pages.render(project.original_path, pos, 1600, project.data["id"]).read_bytes()
+        png = pages.render(project.pages_source, pos, 1600, project.data["id"]).read_bytes()
         user = f"SECTION (page {lab}):\n{sec}\n\nNOTES:\n{notes_txt or '(none)'}"
         if notes_by_page.get(lab):
             user += "\n\nTHE EDITOR'S REMARKS ON THIS PAGE:\n" + "\n".join(notes_by_page[lab])

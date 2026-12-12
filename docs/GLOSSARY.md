@@ -29,6 +29,26 @@ Until December 2026 stage 3 was called *Template*, *Vorlage*, and stage 5 *Outpu
 *Ausgabe*; a project kept its original as `source`. Translatio moves a project of that time
 on when it opens it.
 
+### Without translation
+
+A project translates when its target language is given and is not the original's
+(`Project.translates`). One that does not takes a shorter way: from the master, or from the
+source text where its stage is closed, to production; the translation stage is *not needed*,
+*entfällt* (shown, never stored, as `skipped`). Production then sets the source text, without
+its protection marks, where it carries the enrichments of a study edition, and the master
+otherwise. The colophon cites the original and says nothing of a translation.
+
+### Bundle
+
+| Code | English | Deutsch | Meaning |
+|---|---|---|---|
+| `pages_pdf` | PDF with the pages | PDF mit den Seiten | for an original without pages (Markdown, EPUB …), the PDF of the edition its page marks follow; kept beside it in `original/` |
+| `pagination` | pagination | Paginierung | the bundle's `….pagination.json`, which says which page of that PDF carries which page mark; kept as `master/pagination.json` |
+
+A Scriptor bundle is a master with its pagination sidecar and the PDF it was made from. Read
+in whole, at the intake or added there later, it keeps what page for page, tablet and
+parallel text need.
+
 ## Version
 
 | Code | English | Deutsch | Meaning |

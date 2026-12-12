@@ -174,11 +174,89 @@ class Project:
     def original_path(self) -> Path:
         return self.dir / "original" / self.data["original"]["file"]
 
+    @property
+    def pages_pdf(self) -> Path | None:
+        """The PDF that has the original's pages: the original itself, or
+        for an original without pages (Markdown, EPUB …) the PDF given with
+        it, as a bundle carries one."""
+        if self.original_path.suffix.lower() == ".pdf":
+            return self.original_path if self.original_path.is_file() else None
+        name = self.data["original"].get("pdf")
+        path = self.dir / "original" / name if name else None
+        return path if path and path.is_file() else None
+
+    @property
+    def pages_source(self) -> Path:
+        """Where the pages are shown from and corrected against: the PDF with
+        the original's pages, else the original, which then has none."""
+        return self.pages_pdf or self.original_path
+
+    @property
+    def target_lang(self) -> str:
+        """The language of the text production sets: the target language, or
+        where none is given the original's."""
+        return self.data.get("target_lang") or self.data.get("source_lang") or ""
+
+    @property
+    def translates(self) -> bool:
+        """Whether the project translates. One whose target language is left
+        empty or is the original's does not: its master, or its source text
+        where it has the enrichments of a study edition, is what production
+        sets, and the translation stage has no part in it."""
+        target = (self.data.get("target_lang") or "").split("-")[0].lower()
+        return bool(target) and target != (self.data.get("source_lang") or "").split("-")[0].lower()
+
+    def next_stage(self, s: str) -> str | None:
+        """The stage that follows ``s`` on this project's way. Without a
+        translation the master and the source text lead to production; the
+        source text is the way to a study edition."""
+        i = STAGES.index(s)
+        if i + 1 >= len(STAGES):
+            return None
+        if not self.translates and s in ("master", "preparation"):
+            return "production"
+        return STAGES[i + 1]
+
+    def attach(self, filename: str, content: bytes) -> str:
+        """Take in a file a bundle carries beside its text: its pagination
+        sidecar (``….pagination.json``) or the PDF with the original's
+        pages. Returns which it was: ``pagination`` or ``pdf``."""
+        name = Path(filename).name
+        low = name.lower()
+        with self.lock:
+            if low.endswith(".json"):
+                try:
+                    json.loads(content.decode("utf-8-sig"))
+                except (UnicodeDecodeError, ValueError) as e:
+                    raise ProjectError(f"{name} is no pagination sidecar: {e}") from e
+                (self.dir / "master").mkdir(exist_ok=True)
+                (self.dir / "master" / "pagination.json").write_bytes(content)
+                self.log("attached", kind="pagination", file=name)
+                return "pagination"
+            if low.endswith(".pdf"):
+                if self.original_path.suffix.lower() == ".pdf":
+                    raise ProjectError("the original is a PDF already and has its pages")
+                if name == self.data["original"]["file"]:
+                    raise ProjectError(f"{name} is the original's own name")
+                old = self.data["original"].get("pdf")
+                if old and old != name:
+                    (self.dir / "original" / old).unlink(missing_ok=True)
+                (self.dir / "original" / name).write_bytes(content)
+                self.data["original"]["pdf"] = name
+                self.save()
+                self.log("attached", kind="pdf", file=name)
+                return "pdf"
+        raise ProjectError(f"{name}: a bundle carries a pagination sidecar (.json) or a PDF beside its text")
+
     def summary(self) -> dict:
         d = {k: self.data[k] for k in ("id", "title", "author", "year", "source_lang",
                                        "target_lang", "original", "created", "stages")}
         d["published_in"] = self.data.get("published_in", "")   # not in projects made before it
         d["versions"] = {s: len(self.versions(s)) for s in VERSIONED}
+        d["translates"] = self.translates
+        d["next"] = {s: self.next_stage(s) for s in STAGES}
+        d["pages_pdf"] = self.pages_pdf.name if self.pages_pdf else None
+        d["pagination"] = (self.dir / "master" / "pagination.json").is_file()
         return d
 
     def set_calibre(self, book: dict | None, *, fill: bool = False) -> None:

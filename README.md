@@ -61,6 +61,34 @@ original as a parallel text), and the files. Scriptor sets each of them; the col
 of the title page cites the original. The files go to `Documents/Translatio/Output`, or to
 the folder you choose in the settings, under names that say what each is.
 
+Not every project translates. Leave the target language empty, or give the original's, and
+the translation stage drops out: production sets the master, for instance to turn an EPUB
+into a PDF set the way you want it. Where the text should carry the enrichments of a study
+edition (translations of Latin or Greek quotations, say), go through stage 3 first; its source
+text is then what is set.
+
+A Scriptor bundle comes in whole: drop its Markdown together with its `.pagination.json`
+and the PDF of the edition, or add them in stage 1 later. With them, an original that is not
+itself a PDF can still be set page for page, for a tablet or as a parallel text.
+
+### From the terminal
+
+Work that is easier in a terminal, alone or with an assistant, can begin and end in a
+project, so that the project stays the one place a text is kept:
+
+```
+translatio new Essay.md --from it --to de        # a project; Essay.md.pagination.json beside it comes along
+translatio new Essay.md --pdf Essay.pdf --read   # … and the master's first version at once
+translatio put essay-… translation Essay.de.md --close --tool "…" --models "…"
+translatio show essay-…                          # stages, versions, folder
+translatio list
+```
+
+`put` hands a text in to the master, the preparation or the translation as a new version;
+with `--close` the stage is closed and the next on the project's way opens. A translation
+handed in names the tool and models it was made with, as the colophon is to name them;
+without them the colophon says it is a translation and claims no tool.
+
 **Status:** under construction. This release holds all five stages; delivering the files to
 Calibre or Zotero follows.
 
