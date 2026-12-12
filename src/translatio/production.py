@@ -43,6 +43,11 @@ FONTS = ("auto", "garamond", "libertinus", "noto", "gentium")
 PAPERS = ("octavo", "a5", "a4", "letter")
 OVERRUNS = ("extended", "extra")
 MARKS = ("margin", "inline")
+# The colophon note of an order (``order["colophon_note"]``): words the person
+# adds to every file's colophon behind the citation of the original, such as
+# a note on an older translation the study edition documents. Scriptor reads
+# it from this file beside the text (``--colophon-note``).
+NOTE_FILE = "colophon-note.md"
 # Settings that keep the original's pages, and so need its PDF.
 PAGED = ("page_for_page", "tablet", "parallel")
 
@@ -294,7 +299,7 @@ def default_order(p: Project) -> dict:
         title = ""
     return {"texts": ["reading"], "settings": ["reflow"], "files": ["pdf"],
             "overrun": "extra", "marks": "margin", "title": title,
-            "design": "auto", "font": "auto", "paper": "octavo"}
+            "design": "auto", "font": "auto", "paper": "octavo", "colophon_note": ""}
 
 
 def order(p: Project) -> dict:
@@ -319,6 +324,7 @@ def save_order(p: Project, new: dict) -> dict:
         if o[key] not in known:
             o[key] = known[0]
     o["title"] = str(o.get("title") or "").strip()
+    o["colophon_note"] = str(o.get("colophon_note") or "").replace("\r\n", "\n").strip()
     (_dir(p) / "order.json").write_text(json.dumps(o, indent=1, ensure_ascii=False), encoding="utf-8")
     return o
 
@@ -405,8 +411,11 @@ def design(o: dict, text: str) -> str:
 def _command(item: dict, src: Path, dest: Path, p: Project, o: dict) -> list[str]:
     cmd = [sys.executable, "-m", "scriptor"]
     mode = "none" if item["text"] == "reading" else "notes"
+    # The colophon note, written beside the text by ``run``.
+    note = src.with_name(NOTE_FILE)
+    noted = ["--colophon-note", str(note)] if note.is_file() else []
     if item["kind"] == "pdf":
-        cmd += ["typeset", str(src), "--out", str(dest), "--enrichments", mode,
+        cmd += ["typeset", str(src), "--out", str(dest), "--enrichments", mode, *noted,
                 "--design", design(o, src.read_text(encoding="utf-8"))]
         if o.get("font", "auto") != "auto":
             cmd += ["--font", o["font"]]
@@ -418,7 +427,7 @@ def _command(item: dict, src: Path, dest: Path, p: Project, o: dict) -> list[str
         elif st == "parallel":
             cmd += ["--profile", "parallel", "--original", str(p.pages_pdf), "--overrun", o["overrun"]]
         return cmd
-    return cmd + [item["kind"], str(src), "--out", str(dest), "--enrichments", mode]
+    return cmd + [item["kind"], str(src), "--out", str(dest), "--enrichments", mode, *noted]
 
 
 def made(p: Project) -> list[dict]:
@@ -451,6 +460,8 @@ def run(p: Project, job: Job, lang: str = "en") -> dict:
     pagination = p.dir / "master" / "pagination.json"
     if pagination.is_file():
         shutil.copyfile(pagination, src.with_name(src.name + ".pagination.json"))
+    if o.get("colophon_note"):
+        src.with_name(NOTE_FILE).write_text(o["colophon_note"] + "\n", encoding="utf-8", newline="\n")
     done, failed = [], []
     for i, item in enumerate(items, 1):
         job.check()

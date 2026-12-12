@@ -54,6 +54,9 @@ input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px s
           background: var(--panel); border-bottom: 1px solid var(--line); }
 .brand { font-weight: 650; letter-spacing: .02em; color: var(--text); }
 .crumb { color: var(--muted); max-width: 26vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* the work note: muted while empty, marked once it holds something */
+.note-btn { font-size: 12px; padding: 2px 8px; color: var(--muted); background: transparent; white-space: nowrap; }
+.note-btn.filled { color: var(--accent); border-color: var(--accent); }
 .stagebar { display: flex; gap: 2px; margin: 0 auto; }
 .stagebar a { display: flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: var(--radius);
               color: var(--muted); font-size: 13px; }
@@ -77,6 +80,7 @@ h2 { font-size: 15px; font-weight: 600; margin: 24px 0 10px; }
                background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); color: var(--text); }
 .project-row:hover { border-color: var(--muted); }
 .project-row .title { font-weight: 600; }
+.project-row .work-note { color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60ch; }
 .mini-stages { display: flex; gap: 4px; align-items: center; }
 .mini-stages span { width: 22px; height: 5px; border-radius: 3px; background: var(--line); }
 .mini-stages .open { background: var(--accent); }

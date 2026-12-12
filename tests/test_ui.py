@@ -582,3 +582,52 @@ def test_a_bundle_without_translation_in_the_interface(server, env, engine):
         assert page.locator("label.check", has_text="Seitengetreu").locator("input").is_enabled()
         assert not errors, errors
         browser.close()
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_work_note_and_colophon_note(server, client, env, engine):
+    pdf = make_pdf(env / "s.pdf")
+    pid = client.post("/api/projects", files={"file": ("Sample.pdf", pdf.read_bytes())},
+                      data={"meta": json.dumps({"source_lang": "en"})}).json()["id"]
+    wait(client, client.post(f"/api/projects/{pid}/scriptor").json()["id"])
+    client.post(f"/api/projects/{pid}/stages/intake/close", json={"next": "master"})
+    client.post(f"/api/projects/{pid}/stages/master/close", json={})
+    shots = os.environ.get("TRANSLATIO_SHOTS")
+
+    with pw_api.sync_playwright() as pw:
+        try:
+            browser = getattr(pw, engine).launch()
+        except Exception as e:  # browser not installed here
+            pytest.skip(f"{engine} not available: {e}")
+        page = browser.new_page(viewport={"width": 1400, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("localStorage.setItem('translatio.lang','de')")
+        page.goto(f"{server}/#/p/{pid}/production")
+        page.wait_for_selector(".production textarea")
+
+        # the work note, from the top bar
+        page.locator("#note-btn").click()
+        page.locator(".modal textarea").fill("Noten 12–14 fehlen noch.\nS. 7 prüfen.")
+        if shots:
+            page.screenshot(path=f"{shots}/work-note-dialog.png")
+        page.get_by_role("button", name="Speichern", exact=True).click()
+        page.wait_for_selector("#note-btn.filled")
+        assert client.get(f"/api/projects/{pid}").json()["work_note"] == "Noten 12–14 fehlen noch.\nS. 7 prüfen."
+
+        # the colophon note, in the order
+        page.locator(".production textarea").fill("Übersetzer: Alfred von Reumont\nTitel: *Heimkehr*")
+        page.locator(".production textarea").blur()
+        page.wait_for_function(f"() => fetch('/api/projects/{pid}/production', {{headers: {{'X-Translatio': '1'}}}})"
+                               ".then(r => r.json()).then(s => s.order.colophon_note.startsWith('Übersetzer'))")
+        if shots:
+            page.screenshot(path=f"{shots}/production-note.png")
+
+        # the list shows the work note's first line
+        page.goto(f"{server}/#/")
+        page.wait_for_selector(".project-row .work-note")
+        assert "Noten 12–14 fehlen noch." in page.locator(".project-row .work-note").inner_text()
+        if shots:
+            page.screenshot(path=f"{shots}/projects.png")
+        browser.close()
+        assert errors == []
