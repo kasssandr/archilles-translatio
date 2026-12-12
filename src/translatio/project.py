@@ -235,6 +235,41 @@ class Project:
         if next_stage:
             self.open_stage(next_stage)
 
+    # An edit made while a stage stands closed is no draft: the reader corrected
+    # a text they had finished, and expects the correction in what follows. The
+    # editor takes such edits; the later stages and the products used to take
+    # the version the stage was closed with, and left them out without a word.
+    AMENDABLE = ("done", "stale")
+
+    def amended(self, s: str) -> bool:
+        """The closed stage's text was changed after it was closed: a version
+        newer than the closed one, or a working copy no version holds yet."""
+        st = self.stage(s)
+        if st["status"] not in self.AMENDABLE or s not in VERSIONED:
+            return False
+        vs = self.versions(s)
+        if not vs:
+            return False
+        if st.get("closed_version") and vs[-1]["n"] != st["closed_version"]:
+            return True
+        latest = vs[-1].get("sha") or sha(self.read_version(s, vs[-1]["n"]))
+        return sha(self.working_text(s).replace("\r\n", "\n")) != latest
+
+    def taken_version(self, s: str) -> int | None:
+        """The version of stage ``s`` that the later stages and the products
+        take: the one it was closed with, or, where it was changed after it was
+        closed, that change, held as a version the stage now counts as closed
+        with. An open stage gives the version it was last closed with."""
+        with self.lock:
+            st = self.stage(s)
+            if self.amended(s):
+                self.commit_working(s, label="edited after close")
+                n = self.latest(s)
+                st["closed_version"] = n
+                self.save()
+                self.log("stage_amended", stage=s, version=n)
+            return st.get("closed_version") or self.latest(s)
+
     # ----- versions -------------------------------------------------------
 
     def _vdir(self, s: str) -> Path:

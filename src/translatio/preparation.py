@@ -123,8 +123,7 @@ def prepare(project: Project) -> int:
     master as it was closed."""
     from scriptor.reflow.translation import prepare_translation
 
-    st = project.stage("master")
-    n = st.get("closed_version") or project.latest("master")
+    n = project.taken_version("master")
     if n is None:
         raise ProjectError("the master has no version yet")
     text = prepare_translation(project.read_version("master", n))
@@ -138,11 +137,12 @@ def prepare(project: Project) -> int:
 
 
 def master_moved(project: Project) -> bool:
-    """The master was closed again after the source text was made from it."""
+    """The master was closed again after the source text was made from it, or
+    changed after its close."""
     vs = project.versions(STAGE)
     made_from = next((v.get("master") for v in vs if v.get("master")), None)
     closed = project.stage("master").get("closed_version")
-    return bool(made_from and closed and closed != made_from)
+    return bool(made_from and closed and (closed != made_from or project.amended("master")))
 
 
 # ----- the model's search -----------------------------------------------------
