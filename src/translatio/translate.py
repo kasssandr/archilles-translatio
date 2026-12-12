@@ -66,8 +66,7 @@ out afterwards, once the protected passages have been checked.
 # ----- the paragraphs ---------------------------------------------------------
 
 def _source_text(project: Project) -> tuple[str, int]:
-    st = project.stage(preparation.STAGE)
-    n = st.get("closed_version") or project.latest(preparation.STAGE)
+    n = project.taken_version(preparation.STAGE)
     if n is None:
         raise ProjectError("the source text has no version yet")
     return project.read_version(preparation.STAGE, n), n

@@ -53,8 +53,8 @@ _BLOCK = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 
 def translation(p: Project) -> tuple[int, str]:
     """The translation's version to set and its text: the one its stage was
-    closed with, else its latest."""
-    n = p.stage("translation").get("closed_version") or p.latest("translation")
+    closed with (taking in what was changed after the close), else its latest."""
+    n = p.taken_version("translation")
     if not n:
         raise ProjectError("there is no translation yet")
     return n, p.read_version("translation", n).replace("\r\n", "\n")
@@ -115,6 +115,10 @@ def prepared(p: Project, text: str, title: str) -> str:
     d = p.data
     original_title = _original_title(p, text)
     have = {k for k, _ in fields}
+    # The translation's own title, where its header has one of its own and
+    # Stage 5 names none: it is not to be overwritten by the original's.
+    own = _value(fields, "title")
+    title = title or (own if own and own != original_title else "")
     put: dict[str, str] = {"title": title or original_title, "original_title": original_title,
                            "language": d.get("target_lang") or "",
                            "original_language": d.get("source_lang") or ""}
@@ -185,11 +189,18 @@ def models(p: Project, body: str) -> list[str]:
 
 
 def _original_title(p: Project, text: str) -> str:
-    """The original's title: as the header names it (a master's header
-    carries the original's title, and so does a translation's until it is
-    set), else as the intake has it."""
+    """The original's title: as the translation's header names it as such,
+    else as the master's header has it, else as the intake has it. The
+    translation's own ``title`` is the original's only where there is no
+    master to ask: a reader may set it to the translated title, and the
+    colophon then called the original by the translation's name."""
     fields, _ = _fields(text)
-    return _value(fields, "original_title") or _value(fields, "title") or p.data["title"]
+    if found := _value(fields, "original_title"):
+        return found
+    n = p.taken_version("master")
+    if n:
+        return _value(_fields(p.read_version("master", n))[0], "title") or p.data["title"]
+    return _value(fields, "title") or p.data["title"]
 
 
 def enrichments(text: str) -> int:
@@ -383,7 +394,7 @@ def _copy_md(p: Project, item: dict, src: Path, dest: Path) -> None:
     if item["kind"] == "md":
         shutil.copyfile(src, dest)
     else:
-        n = p.stage("master").get("closed_version") or p.latest("master")
+        n = p.taken_version("master")
         if not n:
             raise ProjectError("there is no master")
         dest.write_text(p.read_version("master", n), encoding="utf-8", newline="\n")

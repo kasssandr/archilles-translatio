@@ -221,3 +221,48 @@ def test_a_page_mark_set_by_hand_is_taken_into_the_pagination(tmp_path):
     assert [f["params"]["label"] for f in checks.check(text, side) if f["code"] == "page_unknown"] == ["ii", "iv"]
     # a mark no known mark places is not written
     assert pages.adopt_label(side, "[p. x]\n\nAllein.\n", "x") is None
+
+
+def test_an_edit_made_after_a_stage_was_closed_is_in_what_follows(env):
+    from translatio import preparation, production
+    from translatio.project import Project
+    p = Project.create(env, "a.pdf", b"%PDF", meta={"source_lang": "en", "target_lang": "de"})
+    p.add_version("master", "---\ntitle: The Original\n---\n\n[p. 1]\n\nOne.\n", author="scriptor")
+    p.close_stage("master")
+    preparation.prepare(p)
+    p.add_version("translation", "---\ntitle: Das Original\n---\n\n[p. 1]\n\nEins.\n", author="model")
+    p.close_stage("translation", "production")
+    assert production.translation(p) == (1, "---\ntitle: Das Original\n---\n\n[p. 1]\n\nEins.\n")
+    # corrected in the editor of the closed stage, saved but never closed again
+    p.save_working("translation", "---\ntitle: Das Original\n---\n\n[p. 1]\n\nEins, berichtigt.\n")
+    assert p.amended("translation")
+    n, text = production.translation(p)
+    assert n == 2 and "berichtigt" in text
+    assert p.stage("translation") == {"status": "done", "closed_version": 2}
+    assert not p.amended("translation") and production.translation(p)[0] == 2
+    # the master too: the source text says it no longer follows it
+    assert not preparation.master_moved(p)
+    p.save_working("master", "---\ntitle: The Original\n---\n\n[p. 1]\n\nOne, corrected.\n")
+    assert preparation.master_moved(p)
+    assert p.taken_version("master") == 2 and preparation.master_moved(p)
+    # an open stage gives what it was closed with, as before
+    p.open_stage("translation")
+    p.save_working("translation", "---\ntitle: Das Original\n---\n\n[p. 1]\n\nIm Werden.\n")
+    assert production.translation(p)[0] == 2
+
+
+def test_the_original_is_not_called_by_the_translations_title(env):
+    from translatio import production
+    from translatio.project import Project
+    p = Project.create(env, "a.pdf", b"%PDF", meta={"title": "'Dignitas' and 'res publica'",
+                                                   "source_lang": "en", "target_lang": "de"})
+    p.add_version("master", "---\nformat_version: 0.7.0\n---\n\n[p. 1]\n\nOne.\n", author="scriptor")
+    p.close_stage("master")
+    text = "---\ntitle: \"Dignitas und res publica\"\n---\n\n[p. 1]\n\nEins.\n"
+    head = production.prepared(p, text, "").split("\n---\n")[0]
+    assert "original_title: \"'Dignitas' and 'res publica'\"" in head
+    assert 'title: "Dignitas und res publica"' in head
+    # a master that names the original in its header is the better witness
+    p.add_version("master", "---\ntitle: Dignitas and Res Publica\n---\n\n[p. 1]\n\nOne.\n", author="human")
+    p.close_stage("master")
+    assert 'original_title: "Dignitas and Res Publica"' in production.prepared(p, text, "")
