@@ -2,7 +2,7 @@
 
 Everything lives as readable files in the project's folder::
 
-    project.json      metadata, original, languages, state of each stage
+    project.json      metadata, original, languages, state of each stage, work note
     original/         the copy of the original
     master/           v001.md + v001.json …, current.md (working copy), pagination.json
     preparation/      the source text, versioned the same way; plan.json, briefing.md
@@ -252,6 +252,8 @@ class Project:
         d = {k: self.data[k] for k in ("id", "title", "author", "year", "source_lang",
                                        "target_lang", "original", "created", "stages")}
         d["published_in"] = self.data.get("published_in", "")   # not in projects made before it
+        d["work_note"] = self.data.get("work_note", "")
+        d["work_note_changed"] = self.data.get("work_note_changed")
         d["versions"] = {s: len(self.versions(s)) for s in VERSIONED}
         d["translates"] = self.translates
         d["next"] = {s: self.next_stage(s) for s in STAGES}
@@ -280,6 +282,21 @@ class Project:
             for k in ("title", "author", "year", "published_in", "source_lang", "target_lang"):
                 if k in meta:
                     self.data[k] = str(meta[k]).strip()
+            if "work_note" in meta:
+                self.set_work_note(str(meta["work_note"] or ""))
+            self.save()
+
+    def set_work_note(self, text: str) -> None:
+        """The work note: what the person notes of the state of the work, for
+        when they come back to it, such as what is missing and why the
+        project is not done. It stands in no edition. Its date is that of its
+        last change."""
+        text = text.replace("\r\n", "\n").strip()
+        with self.lock:
+            if text == self.data.get("work_note", ""):
+                return
+            self.data["work_note"] = text
+            self.data["work_note_changed"] = now() if text else None
             self.save()
 
     # ----- stages ---------------------------------------------------------

@@ -10,6 +10,7 @@ on from there::
     translatio new FILE [--pagination F] [--pdf F] [--from en] [--to de] [--read]
     translatio show PROJECT                     stages, versions, folder
     translatio put PROJECT STAGE FILE [--close] [--tool T] [--models M]
+    translatio note PROJECT [TEXT | --file F | --clear]   the work note
 """
 
 from __future__ import annotations
@@ -80,6 +81,9 @@ def _show(p) -> None:
         if s in VERSIONED and p.versions(s):
             line += f"  v{p.latest(s):03d}" + (f", closed with v{st['closed_version']:03d}" if st.get("closed_version") else "")
         print(line)
+    if note := p.data.get("work_note"):
+        print(f"  work note ({(p.data.get('work_note_changed') or '')[:10]}):")
+        print("\n".join("    " + ln for ln in note.splitlines()))
 
 
 def _list(_args) -> int:
@@ -88,6 +92,20 @@ def _list(_args) -> int:
     for p in Project.list(settings.root()):
         now = next((s for s, st in p.data["stages"].items() if st["status"] == "open"), "")
         print(f"{p.data['id']:<62} {now}")
+        if note := p.data.get("work_note"):
+            print(f"  note: {note.splitlines()[0][:100]}")
+    return 0
+
+
+def _note(args) -> int:
+    """Show the work note, or set it: from the words given, from a file, or
+    empty with --clear."""
+    p = _find(args.project)
+    if args.clear or args.text is not None or args.file:
+        text = "" if args.clear else (Path(args.file).read_text(encoding="utf-8-sig") if args.file
+                                      else args.text)
+        p.set_work_note(text)
+    print(p.data.get("work_note") or "(no work note)")
     return 0
 
 
@@ -210,6 +228,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--tool", help="translation: the tool it was made with, as the colophon names it")
     p.add_argument("--models", help="translation: the models, comma-separated, as the colophon names them")
 
+    w = sub.add_parser("note", help="a project's work note: what is missing, what is still to do")
+    w.add_argument("project", help="its id, the start of it, or its folder")
+    w.add_argument("text", nargs="?", help="the note; without it, the note is shown")
+    w.add_argument("--file", help="the note from a text file")
+    w.add_argument("--clear", action="store_true", help="remove the note")
+
     args = ap.parse_args(argv)
     if args.root:
         from translatio import settings
@@ -223,4 +247,6 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "put":
         return _put(args)
+    if args.cmd == "note":
+        return _note(args)
     return _serve(args)

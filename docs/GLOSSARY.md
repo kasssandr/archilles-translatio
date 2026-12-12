@@ -68,6 +68,25 @@ that the text is a translation, from which language, and that it was made with t
 AI: *Übersetzung aus dem Englischen, KI-gestützt (Translatio, …)*, *Translated from English,
 with the help of AI (Translatio, …)*.
 
+| Code | English | Deutsch | Meaning |
+|---|---|---|---|
+| `colophon_note` | colophon note | Vermerk im Kolophon | what the order adds to every file's colophon, behind the citation: a note on this edition, such as an older translation it gives beside the new one, with translator and title (Scriptor: `--colophon-note`) |
+
+*Vermerk* is the word of the book trade for such a line in the imprint. The colophon note
+belongs to the order, not to the text: the Markdown and the project's versions do not carry
+it.
+
+## Work note
+
+| Code | English | Deutsch | Meaning |
+|---|---|---|---|
+| `work_note` | work note | Arbeitsnotiz | what the person notes of the state of a project, for coming back to it after months: what is missing, what is still to do, why it is not done. It stands in no edition |
+
+The work note is kept in `project.json` with the date of its last change, opened from the top
+bar of every stage, shown in the list of projects and by `translatio note`, `show` and `list`.
+It is not one of the notes in the text (`notes.json`), which are anchored to a place and belong
+to a stage.
+
 ## Production
 
 An order, *Auftrag*, is one choice or more on each of three axes: which text, how it is set,

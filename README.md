@@ -81,6 +81,7 @@ translatio new Essay.md --from it --to de        # a project; Essay.md.paginatio
 translatio new Essay.md --pdf Essay.pdf --read   # … and the master's first version at once
 translatio put essay-… translation Essay.de.md --close --tool "…" --models "…"
 translatio show essay-…                          # stages, versions, folder
+translatio note essay-… "Notes 12–14 still missing"  # the work note
 translatio list
 ```
 
@@ -88,6 +89,12 @@ translatio list
 with `--close` the stage is closed and the next on the project's way opens. A translation
 handed in names the tool and models it was made with, as the colophon is to name them;
 without them the colophon says it is a translation and claims no tool.
+
+Two notes stand beside the text. The **colophon note** of an order goes into the colophon of
+every file it makes, behind the citation of the original: a remark on this edition, such as an
+older translation it gives for some passages, with its translator and title. The **work note**
+of a project stands in no edition: it keeps the state of the work (what is missing, what is
+still to do) for when you come back to it, and the list of projects shows its first line.
 
 **Status:** under construction. This release holds all five stages; delivering the files to
 Calibre or Zotero follows.

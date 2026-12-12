@@ -38,12 +38,39 @@ function setTop(project, stage) {
   const crumb = document.getElementById("crumb"), bar = document.getElementById("stagebar");
   crumb.textContent = project ? project.title : "";
   bar.innerHTML = "";
+  const noteBtn = document.getElementById("note-btn");
+  noteBtn.hidden = !project;
   if (!project) return;
+  noteBtn.textContent = "✎ " + t("work_note");
+  noteBtn.classList.toggle("filled", !!project.work_note);
+  noteBtn.title = project.work_note || t("work_note_hint");
+  noteBtn.onclick = () => workNoteDialog(project, stage);
   for (const s of STAGES) {
     const st = shownStatus(project, s);
     bar.append(h("a", { href: `#/p/${project.id}/${s}`, class: `${st} ${s === stage ? "current" : ""}`,
       title: t("status_" + st) }, h("span", { class: "dot" }), t("stage_" + s)));
   }
+}
+
+// The work note: the state of the work, for coming back to it after months.
+// It stands in no edition.
+function workNoteDialog(p, stage) {
+  const area = h("textarea", { rows: 10, style: "min-height:12em" });
+  area.value = p.work_note || "";
+  modal((close) => h("div", {},
+    h("h2", {}, t("work_note")),
+    h("p", { class: "small muted" }, t("work_note_hint"),
+      p.work_note_changed ? ` ${t("work_note_changed", { date: new Date(p.work_note_changed).toLocaleDateString() })}` : ""),
+    area,
+    h("div", { class: "actions" },
+      h("button", { class: "primary", onclick: async () => {
+        try {
+          Object.assign(p, await api.patch(`/api/projects/${p.id}`, { work_note: area.value }));
+          setTop(p, stage); close();
+        } catch (e) { fail(e); }
+      } }, t("save")),
+      h("button", { onclick: close }, t("cancel")))));
+  area.focus();
 }
 
 // A project that does not translate has no part for the translation stage.
@@ -92,7 +119,8 @@ async function projectsView() {
 
   const rows = list.length ? list.slice().reverse().map((p) => h("a", { class: "project-row", href: `#/p/${p.id}` },
     h("div", {}, h("div", { class: "title" }, p.title),
-      h("div", { class: "small muted" }, [p.author, p.year, p.source_lang && p.target_lang ? `${p.source_lang} → ${p.target_lang}` : p.source_lang].filter(Boolean).join(" · "))),
+      h("div", { class: "small muted" }, [p.author, p.year, p.source_lang && p.target_lang ? `${p.source_lang} → ${p.target_lang}` : p.source_lang].filter(Boolean).join(" · ")),
+      p.work_note ? h("div", { class: "small work-note", title: p.work_note }, "✎ ", p.work_note.split("\n")[0]) : null),
     h("div", { class: "mini-stages", title: STAGES.map((s) => `${t("stage_" + s)}: ${t("status_" + shownStatus(p, s))}`).join("\n") },
       STAGES.map((s) => h("span", { class: shownStatus(p, s) }))),
   )) : [h("p", { class: "empty" }, t("no_projects"))];
@@ -249,11 +277,15 @@ async function productionView(p) {
     const textOf = (s) => t("text_of_" + s);
     const title = h("input", { value: o.title || "", style: "width:100%" });
     title.onchange = () => save({ title: title.value });
+    const note = h("textarea", { rows: 4, style: "width:100%", placeholder: t("out_colophon_note_example") });
+    note.value = o.colophon_note || "";
+    note.onchange = () => save({ colophon_note: note.value });
     page.append(
       h("h2", {}, t("out_order")),
       h("div", { class: "card form" },
         state.translates ? null : [h("label", {}, t("out_text")), h("div", {}, t("out_text_from", { stage: textOf(state.stage), v: state.version }))],
         h("label", {}, t(state.translates ? "out_title" : "out_title_own")), h("div", {}, title, h("div", { class: "small muted" }, t("out_title_hint"))),
+        h("label", {}, t("out_colophon_note")), h("div", {}, note, h("div", { class: "small muted" }, t("out_colophon_note_hint"))),
         h("label", {}, t("out_text")), h("div", {},
           checks("texts", ["reading", "study"], (v) => t("text_" + v)),
           h("div", { class: "small muted" }, state.enrichments ? t("out_enrichments", { n: state.enrichments }) : t("out_no_enrichments"))),
