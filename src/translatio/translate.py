@@ -11,6 +11,12 @@ The logic follows the Archillator's, taken over once and gone its own way:
 * what models are known to invent is not taken: note definitions the source
   paragraph does not have, and page marks made from a plain page reference
   ("p. 209" turned into "[p. 209]");
+* the right number of paragraphs is not enough: a paragraph far shorter than
+  its source, one still in the source's script, or one that is the model's
+  own reasoning ("Wait, rule 3 says ...") is not taken either. The batch is
+  halved as for a wrong count; a single paragraph stays open;
+* a thinking model is asked to think little: Gemini counts thinking against
+  the output limit and, on a hard text, gives back nothing at all;
 * no error text ever goes into the translation. A paragraph that fails stays
   open; the run can be continued later, and only at the person's word is the
   original put in its place.
@@ -260,11 +266,69 @@ def issues(source: str, out: str) -> list[dict]:
     return found
 
 
+# ----- what came back may be no translation -------------------------------------
+
+# Scripts a text may be in; Latin is the rest. An abjad writes no vowels and
+# is short: its translation into an alphabet is longer than elsewhere.
+SCRIPTS = {"hebrew": r"֐-׿יִ-ﭏ", "arabic": r"؀-ۿݐ-ݿ",
+           "syriac": r"܀-ݏ", "greek": r"Ͱ-Ͽἀ-῿",
+           "cyrillic": r"Ѐ-ӿ"}
+ABJADS = {"hebrew", "arabic", "syriac"}
+LANG_SCRIPT = {"he": "hebrew", "yi": "hebrew", "ar": "arabic", "fa": "arabic", "ur": "arabic",
+               "syr": "syriac", "el": "greek", "grc": "greek", "ru": "cyrillic", "uk": "cyrillic",
+               "bg": "cyrillic", "sr": "cyrillic", "be": "cyrillic", "mk": "cyrillic"}
+MIN_CHARS = 200            # below this a length says little
+# The model writing about the task instead of doing it. Only words no
+# translated paragraph of a book has.
+REASONING = re.compile(r"PARAGRAPH_?BREAK|\bthe (?:user|briefing|source paragraph)\b|\b[Rr]ule \d+ says\b"
+                       r"|^\s*(?:Wait|Hmm|Let me|Okay, so)\b|^\s*Next sentence:", re.M)
+
+
+def _script_letters(text: str) -> dict[str, int]:
+    return {k: len(re.findall(f"[{r}]", text)) for k, r in SCRIPTS.items()}
+
+
+def _main_script(text: str) -> str | None:
+    """The script most of the paragraph's letters are in, if not Latin."""
+    counts = _script_letters(text)
+    letters = sum(ch.isalpha() for ch in text) or 1
+    best = max(counts, key=counts.get)
+    return best if counts[best] / letters > 0.5 else None
+
+
+def content_issues(source: str, out: str, target: str = "") -> list[dict]:
+    """Where what came back is no translation of the paragraph: far too short,
+    still in the source's script, or the model's reasoning. The source is
+    measured without its protected passages, which stay as they are."""
+    bare_src = DNT_SPAN.sub(" ", source)
+    bare_out = DNT_TAG.sub("", out)
+    for p in DNT_SPAN.findall(source):
+        bare_out = bare_out.replace(p, " ")
+    bare_src, bare_out = MARK.sub("", bare_src), MARK.sub("", bare_out)
+    found = []
+    if REASONING.search(out):
+        found.append({"code": "tr_reasoning", "params": {}})
+    n_src = len(_spaced(bare_src))
+    if n_src < MIN_CHARS:
+        return found
+    script = _main_script(bare_src)
+    share = len(_spaced(bare_out)) / n_src
+    floor = 0.9 if script in ABJADS else 0.5
+    if share < floor:
+        found.append({"code": "tr_short", "params": {"percent": str(round(share * 100))}})
+    if script and LANG_SCRIPT.get(target.split("-")[0].lower()) != script:
+        letters = sum(ch.isalpha() for ch in bare_out) or 1
+        rest = _script_letters(bare_out)[script] / letters
+        if rest > 0.4:
+            found.append({"code": "tr_untranslated", "params": {"percent": str(round(rest * 100))}})
+    return found
+
+
 # ----- the run ----------------------------------------------------------------
 
 def _send(task, conf, system, text) -> models.Reply:
     return models.complete(task["provider"], conf, task["model"], system, [{"text": text}],
-                           max_tokens=16384, temperature=0.2)
+                           max_tokens=16384, temperature=0.2, thinking="low")
 
 
 def _take(seg: dict, out: str) -> None:
@@ -288,6 +352,7 @@ def run(project: Project, job: Job) -> dict:
         # A translation from the Archillator, completed here: both models wrote it.
         run_["model"] = ", ".join(x for x in (run_.get("model"), task["model"]) if x)
     batches = _batches(todo, [segs[i]["src"] for i in todo])
+    target = project.target_lang
     tin = tout = 0
     stopped = reason = None
 
@@ -305,6 +370,10 @@ def run(project: Project, job: Job) -> dict:
                 parts = ["\n\n".join(parts)]
             if len(parts) != len(idx) or not all(parts):
                 raise ValueError(f"{len(parts)} paragraphs back, {len(idx)} sent")
+            for i, out in zip(idx, parts):
+                if bad := content_issues(segs[i]["src"], out, target):
+                    raise ValueError(f"paragraph {i + 1}: no translation ("
+                                     + ", ".join(x["code"] for x in bad) + ")")
         except models.QuotaError:
             raise
         except (models.ModelError, ValueError) as e:
@@ -387,7 +456,7 @@ def findings(project: Project, text: str) -> list[dict]:
     for src, par in zip(srcs, pars):
         at = text.find(par, pos)
         pos = at + len(par) if at >= 0 else pos
-        for it in issues(src, par):
+        for it in issues(src, par) + content_issues(src, par, project.target_lang):
             out.append({"id": sha(f"{it['code']}|{par[:60]}")[:10], "level": "error", "code": it["code"],
                         "start": max(at, 0), "end": max(at, 0) + len(par), "params": it["params"]})
         for it in name_issues(names, src, par):
@@ -596,7 +665,7 @@ def retranslate(project: Project, i: int, note: str = "", current: str = "",
         raise ProjectError("the model gave back nothing")
     out, cleaned = clean(seg["src"], "\n\n".join(parts))
     out = DNT_TAG.sub("", out)
-    found = issues(seg["src"], out)
+    found = issues(seg["src"], out) + content_issues(seg["src"], out, project.target_lang)
     _keep_alternative(project, run_, i, task["model"], note, out)
     project.log("paragraph_translated", n=i + 1, model=task["model"], tokens_in=reply.tokens_in,
                 tokens_out=reply.tokens_out)

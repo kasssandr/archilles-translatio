@@ -304,6 +304,35 @@ def test_a_wrong_paragraph_count_halves_the_batch(client, env, monkeypatch):
     assert "everything at once" not in client.get(f"/api/projects/{pid}/text/translation").json()["text"]
 
 
+def test_a_paragraph_that_is_no_translation_is_not_taken(client, env, monkeypatch):
+    """The count is right, but one paragraph is the model's reasoning: the
+    batch is halved like a wrong count, and the paragraph, still no
+    translation alone, stays open for the run to be continued."""
+    from translatio import models, translate
+    pid = _to_preparation(client, env)
+    seen, kws = [], []
+
+    def fake(provider, conf, model, system, parts, **kw):
+        kws.append(kw)
+        batch = translate.SPLIT.split(parts[-1]["text"])
+        seen.append(len(batch))
+        out = ["Wait, rule 3 says the user wants this kept." if "harbour" in p and not p.startswith("[^")
+               else "DE " + p for p in batch]
+        return models.Reply("\n\n===PARAGRAPH_BREAK===\n\n".join(out), 1, 1)
+
+    monkeypatch.setattr(models, "complete", fake)
+    done = wait(client, client.post(f"/api/projects/{pid}/translation/run").json()["id"])
+    assert all(k.get("thinking") == "low" for k in kws)
+    assert done["result"]["left"] == 1 and done["result"]["version"] is None
+    assert seen[0] > 1 and 1 in seen and len(seen) < 2 * seen[0]
+    from translatio import settings
+    from translatio.project import Project
+    run = translate.load_run(Project(settings.root() / pid))
+    failed = [x for x in run["segments"] if x["status"] == "failed"]
+    assert len(failed) == 1 and "harbour" in failed[0]["src"] and "tr_reasoning" in failed[0]["error"]
+    assert not any("Wait" in (x["out"] or "") for x in run["segments"])
+
+
 def _translated(client, env, monkeypatch):
     from translatio import models, translate
     pid = _to_preparation(client, env)

@@ -98,10 +98,16 @@ def _post(url: str, *, headers: dict, payload: dict, retries: int = 5, timeout: 
 
 
 def complete(provider: str, conf: dict, model: str, system: str, parts: list[dict], *,
-             max_tokens: int = 8192, temperature: float = 0.1, json_out: bool = False) -> Reply:
-    """``parts``: ``{"text": str}`` or ``{"png": bytes}``."""
+             max_tokens: int = 8192, temperature: float = 0.1, json_out: bool = False,
+             thinking: str | None = None) -> Reply:
+    """``parts``: ``{"text": str}`` or ``{"png": bytes}``.
+
+    ``thinking`` ("low", "high"): how long a thinking model may reason before
+    it answers. A Gemini model counts its thinking against ``max_tokens``: left
+    to itself on a hard text it can spend the whole budget on thinking and
+    give back nothing. A model that knows no such setting is asked without it."""
     if provider == "gemini":
-        return _gemini(conf, model, system, parts, max_tokens, temperature, json_out)
+        return _gemini(conf, model, system, parts, max_tokens, temperature, json_out, thinking)
     if provider == "anthropic":
         return _anthropic(conf, model, system, parts, max_tokens, temperature)
     if provider == "openai":
@@ -113,7 +119,7 @@ def _b64(data: bytes) -> str:
     return base64.b64encode(data).decode("ascii")
 
 
-def _gemini(conf, model, system, parts, max_tokens, temperature, json_out) -> Reply:
+def _gemini(conf, model, system, parts, max_tokens, temperature, json_out, thinking=None) -> Reply:
     key = conf.get("api_key") or ""
     if not key:
         raise ModelError("no Gemini API key set")
@@ -122,17 +128,36 @@ def _gemini(conf, model, system, parts, max_tokens, temperature, json_out) -> Re
     gen = {"maxOutputTokens": max_tokens, "temperature": temperature}
     if json_out:
         gen["responseMimeType"] = "application/json"
-    data = _post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                 headers={"x-goog-api-key": key},
-                 payload={"systemInstruction": {"parts": [{"text": system}]},
-                          "contents": [{"role": "user", "parts": gparts}],
-                          "generationConfig": gen})
+    if thinking:
+        gen["thinkingConfig"] = {"thinkingLevel": thinking}
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    payload = {"systemInstruction": {"parts": [{"text": system}]},
+               "contents": [{"role": "user", "parts": gparts}],
+               "generationConfig": gen}
+    try:
+        data = _post(url, headers={"x-goog-api-key": key}, payload=payload)
+    except ModelError as e:
+        if not (thinking and str(e).startswith("HTTP 400") and "thinking" in str(e).lower()):
+            raise
+        gen.pop("thinkingConfig")                 # a model that does not think, or not so
+        data = _post(url, headers={"x-goog-api-key": key}, payload=payload)
     cands = data.get("candidates") or []
     if not cands:
         raise ModelError(f"no answer: {str(data.get('promptFeedback', data))[:300]}")
     text = "".join(p.get("text", "") for p in cands[0].get("content", {}).get("parts", []))
     u = data.get("usageMetadata", {})
+    if not text.strip():
+        raise ModelError(_empty_words(cands[0].get("finishReason"), u))
     return Reply(text, u.get("promptTokenCount", 0), u.get("candidatesTokenCount", 0), data)
+
+
+def _empty_words(reason: str | None, usage: dict) -> str:
+    """Why an answer came back empty, in words the person can act on."""
+    thought = usage.get("thoughtsTokenCount") or 0
+    if reason == "MAX_TOKENS":
+        return (f"empty answer: the output limit was reached"
+                + (f", {thought} tokens of it spent on thinking" if thought else ""))
+    return f"empty answer (finish reason {reason or 'none'})"
 
 
 def _anthropic(conf, model, system, parts, max_tokens, temperature) -> Reply:
