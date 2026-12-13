@@ -229,6 +229,13 @@ h2 { font-size: 15px; font-weight: 600; margin: 24px 0 10px; }
           background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 6px 24px rgba(0,0,0,.25);
           z-index: 20; }
 .drawer header { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+.drawer .progress { padding: 10px 12px 8px; border-bottom: 1px solid var(--line); }
+.progress-track { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: var(--panel-2);
+                  border: 1px solid var(--line); }
+.progress-done { background: var(--accent); width: 0; transition: width .4s ease; }
+.progress-failed { background: var(--error); width: 0; transition: width .4s ease; }
+.progress-line { display: flex; align-items: baseline; gap: 10px; margin-top: 6px; font-size: 13px; }
+.progress-percent { font-variant-numeric: tabular-nums; min-width: 4ch; text-align: right; }
 .drawer pre { margin: 0; padding: 8px 12px; overflow: auto; font: 12px/1.5 var(--mono); color: var(--muted); white-space: pre-wrap; }
 .modal-back { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: flex-start;
               justify-content: center; padding-top: 8vh; z-index: 30; }

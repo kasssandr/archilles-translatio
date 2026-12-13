@@ -30,6 +30,12 @@
 <section class="drawer" id="drawer" hidden>
   <header><strong id="drawer-title"></strong><span class="spacer"></span>
     <button id="drawer-cancel" class="ghost"></button><button id="drawer-close" class="icon" aria-label="Close">×</button></header>
+  <div id="drawer-progress" class="progress" hidden>
+    <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100">
+      <div class="progress-done"></div><div class="progress-failed"></div>
+    </div>
+    <div class="progress-line"><span class="progress-text"></span><span class="spacer"></span><span class="progress-eta muted"></span><strong class="progress-percent"></strong></div>
+  </div>
   <pre id="drawer-log"></pre>
 </section>
 <div class="modal-back" id="modal" hidden><div class="modal" id="modal-body"></div></div>

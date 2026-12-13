@@ -421,6 +421,11 @@ def test_translation_stage(server, client, env, engine, monkeypatch):
         page.get_by_role("button", name="Close").click()
         page.get_by_role("button", name="Start the translation …").click()
         page.get_by_role("button", name="Start", exact=True).click()
+        # the progress bar over the job's log, full at the end
+        page.wait_for_function("() => document.querySelector('#drawer-progress .progress-percent').textContent === '100 %'")
+        text = page.locator("#drawer-progress .progress-text").text_content()
+        assert " of " in text and text.endswith("paragraphs") and "left open" not in text
+        assert "Batch 1 of" in page.locator("#drawer-log").text_content()
         page.wait_for_selector(".cm-content")
         page.wait_for_function("() => document.querySelector('.cm-content').innerText.includes('DE The old temple')")
         assert "<dnt>" not in page.locator(".cm-content").inner_text()
