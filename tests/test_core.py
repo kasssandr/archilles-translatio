@@ -266,3 +266,54 @@ def test_the_original_is_not_called_by_the_translations_title(env):
     p.add_version("master", "---\ntitle: Dignitas and Res Publica\n---\n\n[p. 1]\n\nOne.\n", author="human")
     p.close_stage("master")
     assert 'original_title: "Dignitas and Res Publica"' in production.prepared(p, text, "")
+
+
+def test_what_came_back_may_be_no_translation():
+    """Cut off, left in the source's script, or the model's reasoning: the
+    paragraph count alone does not see it. A Hebrew text, unvocalised, runs
+    shorter than its German."""
+    from translatio import translate
+    he = "הכוהן הגדול יצא לקראת אלכסנדר מוקדון ולבש את בגדי הכהונה. " * 6
+    de = "Der Hohepriester ging Alexander dem Makedonen entgegen und legte die priesterlichen Gewänder an. " * 6
+    assert translate.content_issues(he, de, "de") == []
+    short = translate.content_issues(he, de[:150], "de")
+    assert [x["code"] for x in short] == ["tr_short"] and int(short[0]["params"]["percent"]) < 90
+    assert "tr_untranslated" in [x["code"] for x in translate.content_issues(he, he, "de")]
+    assert translate.content_issues(he, he, "he") == []                          # into a language of that script
+    assert [x["code"] for x in translate.content_issues(he, "Wait, rule 3 says the user wants...\n" + de, "de")] \
+        == ["tr_reasoning"]
+    # a short paragraph says little by its length; a protected passage stays as it is
+    assert translate.content_issues("שלום", "Friede", "de") == []
+    en = "The temple stood by the harbour, as the old writers tell. " * 5
+    assert translate.content_issues(en, "Der Tempel stand am Hafen, wie die alten Autoren berichten. " * 5, "de") == []
+    assert translate.content_issues(en, "Der Tempel.", "de")[0]["code"] == "tr_short"
+    quoted = "<dnt>" + "ἐν τῷ νῦν καὶ ἀεί, " * 20 + "</dnt> " + "as he says."
+    assert translate.content_issues(quoted, "ἐν τῷ νῦν καὶ ἀεί, " * 20 + " wie er sagt.", "de") == []
+
+
+def test_a_thinking_model_is_asked_to_think_little_and_an_empty_answer_says_why(monkeypatch):
+    import httpx
+    from translatio import models
+    sent = []
+
+    def post(url, json=None, **kw):
+        sent.append(json["generationConfig"])
+        if "thinkingConfig" in json["generationConfig"] and len(sent) == 1 and "old" in url:
+            return httpx.Response(400, json={"error": {"message": "Thinking level is not supported for this model."}})
+        if "empty" in url:
+            return httpx.Response(200, json={"candidates": [{"content": {"parts": []}, "finishReason": "MAX_TOKENS"}],
+                                             "usageMetadata": {"thoughtsTokenCount": 16000}})
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "Guten Morgen."}]}}],
+                                         "usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 3}})
+
+    monkeypatch.setattr(models.httpx, "post", post)
+    r = models.complete("gemini", {"api_key": "k"}, "new", "S", [{"text": "x"}], thinking="low")
+    assert r.text == "Guten Morgen." and sent[-1]["thinkingConfig"] == {"thinkingLevel": "low"}
+    sent.clear()
+    r = models.complete("gemini", {"api_key": "k"}, "old", "S", [{"text": "x"}], thinking="low")
+    assert r.text == "Guten Morgen." and len(sent) == 2 and "thinkingConfig" not in sent[-1]
+    models.complete("gemini", {"api_key": "k"}, "new", "S", [{"text": "x"}])
+    assert "thinkingConfig" not in sent[-1]                                       # only when asked
+    with pytest.raises(models.ModelError) as e:
+        models.complete("gemini", {"api_key": "k"}, "empty", "S", [{"text": "x"}], thinking="low")
+    assert "output limit" in str(e.value) and "16000 tokens" in str(e.value) and "thinking" in str(e.value)
