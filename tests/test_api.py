@@ -321,8 +321,16 @@ def test_a_paragraph_that_is_no_translation_is_not_taken(client, env, monkeypatc
         return models.Reply("\n\n===PARAGRAPH_BREAK===\n\n".join(out), 1, 1)
 
     monkeypatch.setattr(models, "complete", fake)
-    done = wait(client, client.post(f"/api/projects/{pid}/translation/run").json()["id"])
+    job_id = client.post(f"/api/projects/{pid}/translation/run").json()["id"]
+    done = wait(client, job_id)
     assert all(k.get("thinking") == "low" for k in kws)
+    # the progress bar's events: from nothing to all but the one left open
+    from translatio import jobs
+    bar = [e for e in jobs.get(job_id).events if e["message"] == "progress"]
+    total = bar[0]["total"]
+    assert bar[0]["done"] == 0 and bar[0]["unit"] == "paragraphs"
+    assert [e["done"] for e in bar] == sorted(e["done"] for e in bar)
+    assert bar[-1] == {**bar[-1], "done": total - 1, "failed": 1, "total": total}
     assert done["result"]["left"] == 1 and done["result"]["version"] is None
     assert seen[0] > 1 and 1 in seen and len(seen) < 2 * seen[0]
     from translatio import settings

@@ -355,6 +355,15 @@ def run(project: Project, job: Job) -> dict:
     target = project.target_lang
     tin = tout = 0
     stopped = reason = None
+    paragraphs = [i for i, x in enumerate(segs) if _todo(x["src"])]
+    left_open: set[int] = set()            # failed in this run
+
+    def progress() -> None:
+        """Where the run stands, for the progress bar; and what is done is
+        saved, a split batch included: a run broken off loses nothing."""
+        _save_run(project, run_)
+        job.emit("progress", done=sum(segs[i]["status"] == "done" for i in paragraphs),
+                 failed=len(left_open), total=len(paragraphs), unit="paragraphs")
 
     def send(idx: list[int]) -> None:
         """One batch. When the paragraphs that come back cannot be matched,
@@ -379,7 +388,9 @@ def run(project: Project, job: Job) -> dict:
         except (models.ModelError, ValueError) as e:
             if len(idx) == 1:
                 segs[idx[0]]["status"], segs[idx[0]]["error"] = "failed", str(e)[:300]
+                left_open.add(idx[0])
                 job.emit("paragraph_failed", n=idx[0] + 1, reason=str(e)[:200])
+                progress()
                 return
             job.emit("batch_split", first=idx[0] + 1, last=idx[-1] + 1, reason=str(e)[:200])
             half = len(idx) // 2
@@ -388,7 +399,9 @@ def run(project: Project, job: Job) -> dict:
             return
         for i, out in zip(idx, parts):
             _take(segs[i], out)
+        progress()
 
+    progress()
     for b, idx in enumerate(batches, 1):
         job.emit("batch", n=b, of=len(batches), first=idx[0] + 1, last=idx[-1] + 1)
         try:
