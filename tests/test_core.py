@@ -35,6 +35,35 @@ def test_diff_whole_paragraphs_added():
     assert diffing.apply(a, hunks, {0}) == b
 
 
+def test_diff_keeps_paragraphs_together_when_one_is_split():
+    # a paragraph split in two must not pair each old paragraph with the next new one
+    first = "Unlike Augustine, the pope was not faced with a civic community split by conflict; he prayed that it might not profess one thing in words and another in actions.36 The congregations had little doubt."
+    second = "The attack on the Lupercalia is not so much an attack on remnants of paganism as on traditions of urban living.37 It marks the end of a partnership."
+    third = "The different fate of the Lupercalia in the Byzantine world reveals a parting of ways."
+    a = f"{first}\n\n{second}\n\n{third}\n"
+    b = (first.replace("he prayed", "he prayed\n\n> that").replace("actions.36", "actions. [^355]")
+         + "\n\n" + second.replace("living.37", "living. [^356]") + "\n\n" + third + "\n")
+    hunks = diffing.diff(a, b)
+    assert [(h["old"].strip(), h["new"].strip()) for h in hunks] == [
+        ("", "> that"), ("actions.36", "actions. [^355]"), ("living.37", "living. [^356]")]
+    assert diffing.apply(a, hunks, {h["id"] for h in hunks}) == b
+
+
+def test_diff_of_long_stretches_is_anchored_and_exact():
+    import random
+    rnd = random.Random(7)
+    words = [f"w{n}" for n in range(3000)] + ["the", "of", "and"] * 400
+    paras = [" ".join(rnd.choice(words) for _ in range(60)) for _ in range(120)]
+    a = "\n\n".join(paras) + "\n"
+    changed = [p.replace(" of ", " off ", 1) for p in paras]   # one stretch, beyond SMALL
+    changed.insert(40, "A paragraph added.")
+    b = "\n\n".join(changed) + "\n"
+    hunks = diffing.diff(a, b)
+    assert diffing.apply(a, hunks, {h["id"] for h in hunks}) == b
+    assert all(len(h["old"]) < 40 for h in hunks)
+    assert diffing.apply(a, hunks, set()) == a
+
+
 def test_checks_find_note_and_page_trouble():
     text = ("---\nformat_version: 0.7.0\npagination: x\ntitle: T\n---\n\n[p. 3]\n\nText [^1] and [^3] more.\n\n"
             "[p. 5]\n\n*open italics\n\n[^1]: One.\n[^2]: Two.\n")
