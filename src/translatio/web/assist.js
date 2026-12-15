@@ -210,7 +210,9 @@ function follow(job) {
     else if (j.result) {
       if (j.result.error) toast(t("assist_error", W) + (j.result.error_text ? `: ${j.result.error_text}` : ""), true);
       const lim = j.result.limit_reached;
-      if (lim) toast(lim.usd != null ? t("assist_limit_usd", { ...W, n: lim.usd }) : t("assist_limit_turns", { ...W, n: lim.turns }), true);
+      if (lim) toast(lim.usd != null ? t("assist_limit_usd", { ...W, n: lim.usd })
+        : lim.minutes != null ? t("assist_limit_minutes", { ...W, n: lim.minutes })
+        : t("assist_limit_turns", { ...W, n: lim.turns }), true);
       if (j.result.draft_error) toast(j.result.draft_error, true);
     }
     // the record of the conversation is the agent's own; where it cannot be

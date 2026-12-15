@@ -1,4 +1,5 @@
-"""Help by other agents than Claude Code: the Gemini CLI and Codex, each read
+"""Help by other agents than Claude Code: the Gemini CLI, the Antigravity CLI
+and Codex, each read
 through its own adapter, their changes offered the same way."""
 
 import json
@@ -105,6 +106,52 @@ def test_gemini_stopped_at_its_limit_and_failing(client, env, gemini):
     assert r["limit_reached"] == {"agent": "gemini", "turns": 60} and not r["error"] and r["changes"] == 1
     end = _turn(client, pid, "FAIL", session=r["session"])
     assert end["status"] == "done" and end["result"]["error"] and "no quota" in end["result"]["error_text"]
+
+
+@pytest.fixture()
+def antigravity(env, monkeypatch):
+    from translatio import agents, settings
+    home = env / "agy-home"
+    monkeypatch.setenv("FAKE_AGY_HOME", str(home))
+    monkeypatch.setattr(agents.Antigravity, "_home", staticmethod(lambda: home))
+    settings.save({"assist": {"agent": "antigravity", "antigravity": {"command": str(HERE / "fake_agy.py")}}})
+
+
+def test_antigravity_turns_and_its_record(client, env, antigravity):
+    from translatio import jobs, settings
+    pid = _project(client)
+    first = _turn(client, pid, "CORRECT it")
+    r = first["result"]
+    assert r["agent"] == "antigravity" and r["changes"] == 1 and not r["error"]
+    # the file it links to is named, not linked; the words come whole; a step is told once
+    assert r["answer"] == "Done in draft-master.md: draft-master.md."
+    said = [(e["message"], e.get("text") or e.get("line")) for e in jobs.get(first["id"]).events
+            if e["message"] in ("assist_text", "assist_tool")]
+    assert said == [("assist_tool", "edit_file assist/draft-master.md"), ("assist_text", r["answer"])]
+    call = _calls(env, pid)[0]
+    a = call["args"]
+    assert a[a.index("--input-format") + 1] == "stream-json" and a[a.index("--mode") + 1] == "auto"
+    assert a[a.index("--print-timeout") + 1] == "20m" and "--conversation" not in a
+    sent = json.loads(call["prompt"])
+    assert sent["event"] == "user" and sent["message"]["content"].startswith("<translatio>")
+    assert (settings.root() / pid / "AGENTS.md").is_file()
+    review = client.get(f"/api/projects/{pid}/proposals/{r['proposal']}").json()
+    assert review["author"] == "antigravity" and review["model"] == "gemini-fake-high"
+
+    session = client.get(f"/api/projects/{pid}/assist?stage=master").json()["sessions"][0]
+    second = _turn(client, pid, "and MORE", session=r["session"])["result"]
+    a = _calls(env, pid)[1]["args"]
+    assert a[a.index("--conversation") + 1] == session["native"] and second["changes"] == 2
+
+    msgs = client.get(f"/api/projects/{pid}/assist/sessions/{r['session']}").json()["messages"]
+    assert [(m["role"], m["text"]) for m in msgs[:3]] == [
+        ("user", "CORRECT it"), ("tool", "edit_file assist/draft-master.md"), ("agent", r["answer"])]
+    assert [m["role"] for m in msgs] == ["user", "tool", "agent"] * 2
+
+    slow = _turn(client, pid, "SLOW", session=r["session"])["result"]
+    assert slow["limit_reached"] == {"agent": "antigravity", "minutes": 20} and not slow["error"]
+    end = _turn(client, pid, "FAIL", session=r["session"])["result"]
+    assert end["error"] and "quota" in end["error_text"]
 
 
 def test_codex_turns_and_its_record(client, env, codex):

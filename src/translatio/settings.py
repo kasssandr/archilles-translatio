@@ -51,6 +51,7 @@ DEFAULTS: dict = {
         "agent": "claude",
         "claude": {"command": "", "mode": "auto", "model": "", "max_budget_usd": 5},
         "gemini": {"command": "", "mode": "auto_edit", "model": "", "max_turns": 60, "auth": "key"},
+        "antigravity": {"command": "", "mode": "auto", "model": "", "max_minutes": 20},
         "codex": {"command": "", "mode": "workspace-write", "model": ""},
     },
 }

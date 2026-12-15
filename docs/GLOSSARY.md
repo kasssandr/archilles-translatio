@@ -92,11 +92,11 @@ to a stage.
 | Code | English | Deutsch | Meaning |
 |---|---|---|---|
 | `assist` | help by an agent | Hilfe durch einen Agenten | an agent called from the panel beside a stage: on this machine, in the project's folder, under the person's own login with it |
-| `agent` | agent | Agent | the program that helps: `claude` (Claude Code), `gemini` (Gemini CLI), `codex` (Codex CLI); one adapter each in `agents.py` |
+| `agent` | agent | Agent | the program that helps: `claude` (Claude Code), `gemini` (Gemini CLI), `antigravity` (Antigravity CLI, `agy`), `codex` (Codex CLI); one adapter each in `agents.py` |
 | `session` | conversation | Gespräch | one of the agent's sessions, kept by the agent; it stays with the agent it began with and can be taken on in a terminal and back |
 | `draft` | draft | Entwurf | the copy of a stage's text the agent changes (`assist/draft-<stage>.md`); the text itself is changed only through a proposal |
 | `proposal` | proposal | Vorschlag | a changed text offered for a stage, change by change; what the person accepts becomes a version. The page correction makes them too |
-| `max_budget_usd`, `max_turns` | limit per turn | Grenze je Durchgang | where the agent stops a turn: Claude Code at a cost reckoned at API prices, the Gemini CLI after a number of model rounds |
+| `max_budget_usd`, `max_turns`, `max_minutes` | limit per turn | Grenze je Durchgang | where the agent stops a turn: Claude Code at a cost reckoned at API prices, the Gemini CLI after a number of model rounds, the Antigravity CLI after a time |
 
 ## Production
 
