@@ -111,6 +111,11 @@ the project, the stage, the open findings and notes. It reads what it needs itse
 of the original, the versions, the decisions of stage 3. The folder's rules are written for it
 in the file it reads them from (`CLAUDE.md`, `GEMINI.md`, `AGENTS.md`).
 
+Google no longer serves the Gemini CLI on a personal Google login; it points people to its
+Antigravity products instead. The Gemini CLI still runs on an API key from AI Studio (free
+within limits) or on a Google Cloud project: by default Translatio hands it the Gemini key of
+its own settings for each turn.
+
 The agent changes the stage's text in a draft, never the text itself. When it is done, what it
 changed comes back as a proposal: all changes are selected, and you take them all or untick
 the ones you do not want; what you take becomes a new version. A second turn of the

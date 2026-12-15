@@ -220,7 +220,11 @@ class Claude(Agent):
 class Gemini(Agent):
     id, name, program, binary, guide = "gemini", "Gemini", "Gemini CLI", "gemini", "GEMINI.md"
     modes = ("auto_edit", "yolo")
-    defaults = {"command": "", "mode": "auto_edit", "model": "", "max_turns": 60}
+    # ``auth``: "key" runs the CLI on the Gemini API key of Translatio's own
+    # settings (where there is one); "login" on the CLI's own sign-in. Google
+    # no longer serves the CLI on a personal Google login: it sends people to
+    # Antigravity. A key from AI Studio, or a Google Cloud project, still works.
+    defaults = {"command": "", "mode": "auto_edit", "model": "", "max_turns": 60, "auth": "key"}
 
     def args(self, cmd, conf, session, new_id, effort):
         # the prompt comes on stdin, which makes the run a headless one
@@ -250,7 +254,17 @@ class Gemini(Agent):
         # A headless run in a folder not trusted falls back to asking for every
         # step, and asks no one. The folder is the project's, made by Translatio
         # and handed to the agent for this turn: it is trusted for the turn.
-        return {"GEMINI_CLI_TRUST_WORKSPACE": "true"}
+        env = {"GEMINI_CLI_TRUST_WORKSPACE": "true"}
+        key = self.key(conf)
+        if key:          # for this run only; the CLI's own settings stay as they are
+            env.update(GEMINI_CLI_AUTH_OVERRIDE="gemini-api-key", GEMINI_API_KEY=key)
+        return env
+
+    @staticmethod
+    def key(conf: dict) -> str:
+        if conf.get("auth", "key") != "key":
+            return ""
+        return ((settings.load().get("providers") or {}).get("gemini") or {}).get("api_key") or ""
 
     def read(self, ev, turn, folder):
         kind = ev.get("type")
@@ -292,22 +306,44 @@ class Gemini(Agent):
         root = self._home() / "tmp"
         if not root.is_dir() or not session:
             return None
-        for path in sorted(root.glob(f"*/chats/session-*{session[:8]}*.json"), key=lambda p: p.stat().st_mtime,
-                           reverse=True):
+        found = [p for p in root.glob(f"*/chats/session-*{session[:8]}*") if p.suffix in (".json", ".jsonl")]
+        for path in sorted(found, key=lambda p: p.stat().st_mtime, reverse=True):
+            records = self._records(path)
+            if records and records[0].get("sessionId") == session:
+                return path
+        return None
+
+    @staticmethod
+    def _records(path: Path) -> list[dict]:
+        """The session file as a list: its head first, then the messages. An
+        older CLI keeps one JSON document; a newer one a line per change, a
+        message written again as it grows (the last one holds)."""
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if path.suffix == ".json":
             try:
-                if json.loads(path.read_text(encoding="utf-8")).get("sessionId") == session:
-                    return path
+                data = json.loads(text)
+            except ValueError:
+                return []
+            return [{k: v for k, v in data.items() if k != "messages"}, *(data.get("messages") or [])]
+        head, order, by_id = None, [], {}
+        for line in text.splitlines():
+            try:
+                d = json.loads(line)
             except ValueError:
                 continue
-        return None
+            if not isinstance(d, dict) or "$set" in d:
+                continue
+            if head is None and "sessionId" in d:
+                head = d
+            elif d.get("id"):
+                if d["id"] not in by_id:
+                    order.append(d["id"])
+                by_id[d["id"]] = d
+        return [head or {}, *(by_id[i] for i in order)]
 
     def messages(self, session, folder):
         path = self.transcript(session)
         if path is None:
-            return []
-        try:
-            data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
-        except ValueError:
             return []
         out: list[dict] = []
 
@@ -316,16 +352,19 @@ class Gemini(Agent):
                 return content
             return "".join(p.get("text", "") for p in content or [] if isinstance(p, dict))
 
-        for m in data.get("messages") or []:
+        for m in self._records(path)[1:]:
             at = m.get("timestamp")
             if m.get("type") == "user":
-                if shown := _user_text(text_of(m.get("content"))):
+                said = text_of(m.get("content"))
+                if said.lstrip().startswith("<session_context>"):
+                    continue                    # what the CLI tells the model of itself
+                if shown := _user_text(said):
                     out.append({"role": "user", "text": shown, "at": at})
             elif m.get("type") == "gemini":
-                if said := text_of(m.get("content")).strip():
-                    out.append({"role": "agent", "text": said, "at": at})
                 for call in m.get("toolCalls") or []:
                     out.append({"role": "tool", "text": tool_line(call.get("name", ""), call.get("args"), folder), "at": at})
+                if said := text_of(m.get("content")).strip():
+                    out.append({"role": "agent", "text": said, "at": at})
         return out
 
 

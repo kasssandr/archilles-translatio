@@ -1595,6 +1595,8 @@ async function settingsView() {
       f.max_budget_usd = h("input", { type: "number", min: "0", step: "1", style: "width:7em", value: c.max_budget_usd ?? 5 });
       limit.push(h("label", {}, t("assist_budget")), h("div", {}, f.max_budget_usd, h("div", { class: "small muted" }, t("assist_budget_hint"))));
     } else if (id === "gemini") {
+      f.auth = h("select", {}, ["key", "login"].map((v) => h("option", { value: v, selected: (c.auth || "key") === v }, t("assist_auth_" + v))));
+      limit.push(h("label", {}, t("assist_auth")), h("div", {}, f.auth, h("div", { class: "small muted" }, t("assist_auth_hint"))));
       f.max_turns = h("input", { type: "number", min: "0", step: "10", style: "width:7em", value: c.max_turns ?? 60 });
       limit.push(h("label", {}, t("assist_turns")), h("div", {}, f.max_turns, h("div", { class: "small muted" }, t("assist_turns_hint"))));
     } else if (id === "codex") {
@@ -1616,6 +1618,7 @@ async function settingsView() {
       out[id] = { command: f.command.value.trim(), mode: f.mode.value, model: f.model.value.trim() };
       if (f.max_budget_usd) out[id].max_budget_usd = Math.max(+f.max_budget_usd.value || 0, 0);
       if (f.max_turns) out[id].max_turns = Math.max(Math.round(+f.max_turns.value || 0), 0);
+      if (f.auth) out[id].auth = f.auth.value;
     }
     return out;
   };
