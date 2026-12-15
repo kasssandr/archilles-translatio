@@ -48,5 +48,8 @@ out = [
     {"type": "result", "subtype": "success", "is_error": False, "result": answer, "session_id": sid,
      "total_cost_usd": 0.01, "id": str(uuid.uuid4())},
 ]
+if "BUDGET" in prompt:          # stopped by --max-budget-usd, as Claude Code does
+    out[-1] = {"type": "result", "subtype": "error_max_budget_usd", "is_error": True, "session_id": sid,
+               "total_cost_usd": 5.2, "errors": ["Reached maximum budget"]}
 for ev in out:
     print(json.dumps(ev), flush=True)

@@ -95,6 +95,7 @@ to a stage.
 | `session` | conversation | Gespräch | one of Claude Code's sessions, kept by Claude Code; it can be taken on in a terminal and back |
 | `draft` | draft | Entwurf | the copy of a stage's text Claude changes (`assist/draft-<stage>.md`); the text itself is changed only through a proposal |
 | `proposal` | proposal | Vorschlag | a changed text offered for a stage, change by change; what the person accepts becomes a version. The page correction makes them too |
+| `max_budget_usd` | limit per turn | Grenze je Durchgang | the most one turn of Claude's help may cost, reckoned at API prices; Claude Code stops the turn there |
 
 ## Production
 

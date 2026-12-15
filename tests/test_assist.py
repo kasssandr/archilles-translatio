@@ -139,6 +139,22 @@ def test_a_draft_behind_a_changed_text_is_not_offered(client, env, claude, monke
     assert client.post(f"/api/projects/{pid}/assist/collect", json={"stage": "master"}).status_code == 409
 
 
+def test_claude_asks_before_large_work_and_stops_at_the_limit(client, env, claude):
+    from translatio import settings
+    pid = _project(client)
+    r = _turn(client, pid, "CORRECT and BUDGET")["result"]
+    call = _calls(env, pid)[0]["args"]
+    rule = call[call.index("--append-system-prompt") + 1]
+    assert "ask first" in rule and rule in (settings.root() / pid / "CLAUDE.md").read_text(encoding="utf-8")
+    assert call[call.index("--max-budget-usd") + 1] == "5"
+    # stopped at the limit: no error, and what was changed so far is offered
+    assert r["budget_reached"] == 5 and not r["error"] and r["proposal"] and r["changes"] == 1
+
+    settings.save({"assist": {"max_budget_usd": 0}})
+    _turn(client, pid, "a question", session=r["session"])
+    assert "--max-budget-usd" not in _calls(env, pid)[1]["args"]
+
+
 def test_claude_code_failing_is_reported(client, env, claude):
     pid = _project(client)
     end = _turn(client, pid, "FAIL now")
