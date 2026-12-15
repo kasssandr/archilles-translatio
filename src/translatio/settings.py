@@ -46,7 +46,7 @@ DEFAULTS: dict = {
     # person's own login. ``command`` empty is "claude" as found on the PATH;
     # ``permission_mode`` is Claude Code's own (auto, acceptEdits,
     # bypassPermissions); ``model`` empty is Claude Code's choice.
-    "assist": {"command": "", "permission_mode": "auto", "model": ""},
+    "assist": {"command": "", "permission_mode": "auto", "model": "", "max_budget_usd": 5},
 }
 
 _lock = threading.Lock()

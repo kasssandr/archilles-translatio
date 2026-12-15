@@ -178,6 +178,7 @@ function follow(job) {
     else if (j.status === "cancelled") toast(t("assist_stopped"));
     else if (j.result) {
       if (j.result.error) toast(t("assist_error"), true);
+      if (j.result.budget_reached) toast(t("assist_budget_reached", { n: j.result.budget_reached }), true);
       if (j.result.draft_error) toast(j.result.draft_error, true);
     }
     // the record of the conversation is Claude Code's own; where it cannot be

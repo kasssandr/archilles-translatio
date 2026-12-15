@@ -271,6 +271,20 @@ def collect(project: Project, stage: str, model: str = "") -> dict | None:
 
 # ----- what Claude is told ------------------------------------------------
 
+EFFORT = """Effort: the person pays for your work out of the limited usage of their
+Claude subscription, and one large task can use up most of it. Before work
+beyond a short, bounded pass, stop and ask first: say what you would do, how,
+and a rough estimate of the effort (small, medium, large; for large, about what
+share of a five-hour usage window). Start only after a yes. Large is, for
+instance: rebuilding or rewriting much of a text, going through the whole book,
+writing scripts to reconstruct notes or pages, more than about twenty tool
+steps. Words like "at an acceptable effort" or "if it is not too much" with no
+measure mean: ask first. Small, clearly bounded tasks (a passage, a page, a list
+of fixes the person named, a question) you do at once. When a task turns out
+larger than you thought, stop at a sensible point, say what is done and what is
+left, and ask before going on."""
+
+
 GUIDE = """# This folder is a Translatio project
 
 (Written by Translatio each time Claude's help is called; changes here are overwritten.)
@@ -317,6 +331,10 @@ called from there, or the conversation was taken on in a terminal.
 - Answer in the language the person writes in; be brief about what you did,
   and name what you could not settle.
 
+## Effort
+
+{effort}
+
 ## Commands
 
     translatio show {id}                     stages, versions, folder
@@ -328,7 +346,7 @@ called from there, or the conversation was taken on in a terminal.
 def write_guide(project: Project) -> None:
     pdf = project.data["original"].get("pdf")
     text = GUIDE.format(id=project.data["id"], original=project.data["original"]["file"],
-                        pdf=f" (pages: {pdf})" if pdf else "")
+                        pdf=f" (pages: {pdf})" if pdf else "", effort=EFFORT)
     (project.dir / "CLAUDE.md").write_text(text, encoding="utf-8", newline="\n")
 
 
@@ -397,6 +415,15 @@ def _kill(proc: subprocess.Popen) -> None:
         proc.terminate()
 
 
+def _budget(conf: dict) -> float:
+    """The most one turn may cost, in the dollars Claude Code reckons as if the
+    API were paid (under a subscription a measure, not a bill); 0: no limit."""
+    try:
+        return max(float(conf.get("max_budget_usd") or 0), 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def run(project: Project, stage: str, sid: str | None, message: str, selection: dict | None, job: Job) -> dict:
     """One turn of the conversation, in a job: Claude Code is called with the
     person's words and the situation, its answer and its steps go out as the
@@ -420,6 +447,11 @@ def run(project: Project, stage: str, sid: str | None, message: str, selection: 
             *(["--session-id", sid] if first else ["--resume", sid])]
     if conf.get("model"):
         args += ["--model", conf["model"]]
+    # the rule on effort is in CLAUDE.md as well; here it weighs as much as Claude Code's own
+    args += ["--append-system-prompt", EFFORT]
+    budget = _budget(conf)
+    if budget:
+        args += ["--max-budget-usd", f"{budget:g}"]
     env = {**os.environ, "TRANSLATIO_PROJECT": project.data["id"]}
     proc = subprocess.Popen(args, cwd=project.dir, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, env=env, encoding="utf-8", errors="replace",
@@ -463,8 +495,11 @@ def run(project: Project, stage: str, sid: str | None, message: str, selection: 
         detail = "".join(errors).strip()[-600:] or f"exit code {proc.returncode}"
         raise RuntimeError(f"Claude Code ended without an answer: {detail}")
 
-    out = {"session": sid, "stage": stage, "error": bool(result.get("is_error")),
+    over = result.get("subtype") == "error_max_budget_usd"
+    out = {"session": sid, "stage": stage, "error": bool(result.get("is_error")) and not over,
            "answer": result.get("result") or "", "cost_usd": result.get("total_cost_usd")}
+    if over:
+        out["budget_reached"] = budget
     if draft:
         try:
             got = collect(project, stage, model)
@@ -474,7 +509,8 @@ def run(project: Project, stage: str, sid: str | None, message: str, selection: 
         if got:
             out.update(got)
             job.emit("assist_proposal", **got)
-    project.log("assist", session=sid, stage=stage, proposal=out.get("proposal"))
+    project.log("assist", session=sid, stage=stage, proposal=out.get("proposal"), model=model,
+                cost_usd=out["cost_usd"], budget_reached=over)
     return out
 
 

@@ -1581,6 +1581,8 @@ async function settingsView() {
   const assistMode = h("select", {}, ["auto", "acceptEdits", "bypassPermissions"].map((v) =>
     h("option", { value: v, selected: (sa.permission_mode || "auto") === v }, t("assist_mode_" + v))));
   const assistModel = h("input", { value: sa.model || "", placeholder: t("assist_model_hint") });
+  const assistBudget = h("input", { type: "number", min: "0", step: "1", style: "width:7em",
+    value: sa.max_budget_usd ?? 5 });
   const prices = h("textarea", { rows: 4, style: "width:100%;font-family:var(--mono)", placeholder: "gemini-3.8-flash 0.30 2.50" },
     Object.entries(s.prices || {}).map(([m, [i, o]]) => `${m} ${i} ${o}`).join("\n"));
   main.append(h("div", { class: "page" }, h("h1", {}, t("settings")),
@@ -1598,6 +1600,8 @@ async function settingsView() {
         h("div", { class: "small muted" }, ai.available ? t("assist_found", { cmd: ai.command }) : t("assist_none"))),
       h("label", {}, t("assist_mode")), assistMode,
       h("label", {}, t("assist_model")), assistModel,
+      h("label", {}, t("assist_budget")), h("div", {}, assistBudget,
+        h("div", { class: "small muted" }, t("assist_budget_hint"))),
       h("div", { class: "small muted", style: "grid-column: 1 / -1" }, t("s_assist_hint"))),
     h("h2", {}, t("s_prices")), h("div", { class: "card" }, prices, h("div", { class: "small muted" }, t("prices_hint"))),
     h("h2", {}, t("s_glossaries")), await glossaryCard(),
@@ -1611,7 +1615,8 @@ async function settingsView() {
       try {
         await api.put("/api/settings", { root: root.value.trim(), output_dir: outDir.value.trim(), calibre_library: calibreLib.value.trim(), providers, tasks, prices: pr,
           design: { essay: designEssay.value, book: designBook.value },
-          assist: { command: assistCmd.value.trim(), permission_mode: assistMode.value, model: assistModel.value.trim() } });
+          assist: { command: assistCmd.value.trim(), permission_mode: assistMode.value, model: assistModel.value.trim(),
+            max_budget_usd: Math.max(+assistBudget.value || 0, 0) } });
         applyTheme(theme.value);
         toast(t("saved")); route();
       } catch (e) { fail(e); }

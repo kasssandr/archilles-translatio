@@ -111,6 +111,14 @@ there, and **Fetch changes** turns what Claude changed in the draft into a propo
 settings set how freely Claude Code may act (its own permission modes) and which model it
 uses.
 
+Every turn draws on the usage of your Claude subscription, and a large task can draw a lot.
+So Claude is told to ask before work beyond a short, bounded pass (rebuilding a text, going
+through a whole book, scripts to reconstruct notes), with a rough estimate of the effort, and
+to start only after a yes. Behind that rule stands a hard **limit per turn**: Claude Code stops
+a turn when it reaches the set amount, reckoned at API prices (under a subscription a measure
+of usage, not a bill; 5 dollars by default, 0 for none). What was changed until then is still
+offered as a proposal, and "go on" continues.
+
 Two notes stand beside the text. The **colophon note** of an order goes into the colophon of
 every file it makes, behind the citation of the original: a remark on this edition, such as an
 older translation it gives for some passages, with its translator and title. The **work note**
