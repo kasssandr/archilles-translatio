@@ -1066,6 +1066,7 @@ async function reviewView(p, stage) {
     modal((close) => h("div", {}, h("h2", {}, t("tr_title")),
       h("p", {}, t("tr_body", { pars: est.paragraphs, batches: est.batches, model: est.model, provider: est.provider,
         tin: fmt(est.tokens_in), tout: fmt(est.tokens_out) })),
+      est.original ? h("p", { class: "muted" }, t("tr_original", { n: est.original })) : null,
       h("p", { class: "muted" }, est.cost_usd != null ? t("estimate_cost", { cost: est.cost_usd }) : t("estimate_nocost")),
       h("p", { class: "small muted" }, t("tr_keeps")),
       h("div", { class: "actions" },
