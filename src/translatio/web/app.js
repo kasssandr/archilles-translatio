@@ -1577,7 +1577,9 @@ async function settingsView() {
     taskInputs[tk] = { prov, model };
     return [h("label", {}, t("task_" + tk)), h("div", { style: "display:flex;gap:8px" }, prov, model)];
   });
-  // help by an agent: the one for new conversations, and the settings of each
+  // help by an agent: the one for new conversations, and the settings of each;
+  // a mode an agent names as another does ("auto") has words of its own
+  const modeText = (id, v) => { const k = `assist_mode_${id}_${v}`, s = t(k); return s === k ? t("assist_mode_" + v) : s; };
   const ai = await assistInfo().catch(() => ({ agents: {} }));
   const sa = s.assist || {};
   const agentIds = Object.keys(ai.agents || {}).length ? Object.keys(ai.agents) : ["claude"];
@@ -1587,7 +1589,7 @@ async function settingsView() {
     const c = sa[id] || {};
     const f = agentConf[id] = {
       command: h("input", { value: c.command || "", placeholder: a.command || id, style: "width:100%" }),
-      mode: h("select", {}, (a.modes || []).map((v) => h("option", { value: v, selected: (c.mode || a.modes[0]) === v }, t("assist_mode_" + v)))),
+      mode: h("select", {}, (a.modes || []).map((v) => h("option", { value: v, selected: (c.mode || a.modes[0]) === v }, modeText(id, v)))),
       model: h("input", { value: c.model || "", placeholder: t("assist_model_hint") }),
     };
     const limit = [];
@@ -1599,6 +1601,9 @@ async function settingsView() {
       limit.push(h("label", {}, t("assist_auth")), h("div", {}, f.auth, h("div", { class: "small muted" }, t("assist_auth_hint"))));
       f.max_turns = h("input", { type: "number", min: "0", step: "10", style: "width:7em", value: c.max_turns ?? 60 });
       limit.push(h("label", {}, t("assist_turns")), h("div", {}, f.max_turns, h("div", { class: "small muted" }, t("assist_turns_hint"))));
+    } else if (id === "antigravity") {
+      f.max_minutes = h("input", { type: "number", min: "0", step: "5", style: "width:7em", value: c.max_minutes ?? 20 });
+      limit.push(h("label", {}, t("assist_minutes")), h("div", {}, f.max_minutes, h("div", { class: "small muted" }, t("assist_minutes_hint"))));
     } else if (id === "codex") {
       limit.push(h("div", { class: "small muted", style: "grid-column: 1 / -1" }, t("assist_codex_hint")));
     }
@@ -1619,6 +1624,7 @@ async function settingsView() {
       if (f.max_budget_usd) out[id].max_budget_usd = Math.max(+f.max_budget_usd.value || 0, 0);
       if (f.max_turns) out[id].max_turns = Math.max(Math.round(+f.max_turns.value || 0), 0);
       if (f.auth) out[id].auth = f.auth.value;
+      if (f.max_minutes) out[id].max_minutes = Math.max(Math.round(+f.max_minutes.value || 0), 0);
     }
     return out;
   };

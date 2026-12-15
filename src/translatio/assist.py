@@ -400,7 +400,7 @@ def run(project: Project, stage: str, sid: str | None, message: str, selection: 
                 return
             time.sleep(0.3)
     threading.Thread(target=watch, daemon=True).start()
-    proc.stdin.write(prompt)
+    proc.stdin.write(agent.stdin(prompt))
     proc.stdin.close()
 
     turn = agents.Turn()
@@ -437,8 +437,7 @@ def run(project: Project, stage: str, sid: str | None, message: str, selection: 
     out = {"session": sid, "agent": agent.id, "stage": stage, "error": bool(turn.error),
            "error_text": turn.error[:600], "answer": turn.answer, "cost_usd": turn.cost_usd}
     if turn.limit:
-        out["limit_reached"] = {"agent": agent.id, "usd": agent.budget(conf)} if agent.id == "claude" \
-            else {"agent": agent.id, "turns": conf.get("max_turns")}
+        out["limit_reached"] = {"agent": agent.id, **(agent.limit(conf) or {})}
     if draft:
         try:
             got = collect(project, stage, turn.model)

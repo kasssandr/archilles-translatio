@@ -100,9 +100,10 @@ without them the colophon says it is a translation and claims no tool.
 
 Where a text resists (a passage the OCR garbled, notes out of order, a chapter to make ready
 for translation by an API, a paragraph no model gets right), the button in the top bar of
-every stage (**✦ Claude**, **✦ Gemini** or **✦ Codex**) opens a conversation with a coding
-agent beside the editor: [Claude Code](https://claude.com/claude-code), the
-[Gemini CLI](https://github.com/google-gemini/gemini-cli) or
+every stage (**✦ Claude**, **✦ Gemini**, **✦ Antigravity** or **✦ Codex**) opens a conversation
+with a coding agent beside the editor: [Claude Code](https://claude.com/claude-code), the
+[Gemini CLI](https://github.com/google-gemini/gemini-cli), the
+[Antigravity CLI](https://antigravity.google/docs/cli/headless/) (`agy`) or
 [Codex](https://github.com/openai/codex). It runs on your machine, in the project's folder,
 under your own login with that agent: your subscription or quota, no API key of Translatio's.
 The settings choose the agent for new conversations; a conversation stays with the agent it
@@ -114,7 +115,8 @@ in the file it reads them from (`CLAUDE.md`, `GEMINI.md`, `AGENTS.md`).
 Google no longer serves the Gemini CLI on a personal Google login; it points people to its
 Antigravity products instead. The Gemini CLI still runs on an API key from AI Studio (free
 within limits) or on a Google Cloud project: by default Translatio hands it the Gemini key of
-its own settings for each turn.
+its own settings for each turn. On a Google subscription, the Antigravity CLI is the way: it
+runs on the account's own quota.
 
 The agent changes the stage's text in a draft, never the text itself. When it is done, what it
 changed comes back as a proposal: all changes are selected, and you take them all or untick
@@ -133,7 +135,8 @@ whole book, scripts to reconstruct notes), with a rough estimate of the effort, 
 only after a yes. Behind that rule stands a hard **limit per turn** where the agent has one:
 Claude Code stops a turn at a set amount, reckoned at API prices (under a subscription a
 measure of usage, not a bill; 5 dollars by default), the Gemini CLI after a set number of
-model rounds (60 by default); 0 is no limit. Codex has none of its own. What was changed until
+model rounds (60 by default), the Antigravity CLI after a set time (20 minutes by default);
+0 is no limit. Codex has none of its own. What was changed until
 then is still offered as a proposal, and "go on" continues.
 
 Two notes stand beside the text. The **colophon note** of an order goes into the colophon of

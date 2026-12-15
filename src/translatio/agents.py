@@ -8,9 +8,10 @@ from, the events it streams while it works (its session, its words, its steps,
 the end), and where it keeps its own record of a conversation, which the
 interface shows, the turns held in a terminal included.
 
-    claude   Claude Code   CLAUDE.md   a limit per turn in dollars (``--max-budget-usd``)
-    gemini   Gemini CLI    GEMINI.md   a limit of model turns (``model.maxSessionTurns``)
-    codex    Codex CLI     AGENTS.md   no limit of its own
+    claude       Claude Code      CLAUDE.md   a limit per turn in dollars (``--max-budget-usd``)
+    gemini       Gemini CLI       GEMINI.md   a limit of model turns (``model.maxSessionTurns``)
+    antigravity  Antigravity CLI  AGENTS.md   a limit of time per turn (``--print-timeout``)
+    codex        Codex CLI        AGENTS.md   no limit of its own
 
 What the agent changes in a stage's text, and how it becomes a proposal, is
 the same for all (``assist``).
@@ -38,9 +39,9 @@ def tool_line(name: str, inp, folder: Path | None = None) -> str:
             inp = json.loads(inp)
         except ValueError:
             inp = {"command": inp}
-    inp = inp if isinstance(inp, dict) else {}
+    inp = {str(k).lower(): v for k, v in inp.items()} if isinstance(inp, dict) else {}
     path = inp.get("file_path") or inp.get("path") or inp.get("absolute_path")
-    what = (path or inp.get("command") or inp.get("cmd") or inp.get("pattern") or inp.get("url")
+    what = (path or inp.get("command") or inp.get("commandline") or inp.get("cmd") or inp.get("pattern") or inp.get("url")
             or inp.get("query") or inp.get("description") or "")
     if isinstance(what, list):
         what = " ".join(map(str, what))
@@ -72,6 +73,7 @@ class Turn:
         self.tokens = None
         self.held: list[str] = []   # words that came in pieces, not yet passed on
         self.warning = ""           # the last warning the agent gave while it went on
+        self.seen: set = set()      # steps already passed on, where a step is told more than once
 
 
 class Agent:
@@ -91,12 +93,16 @@ class Agent:
         program on the PATH; ``None`` where there is none."""
         cmd = (self.conf().get("command") or "").strip().strip('"')
         if not cmd:
-            found = shutil.which(self.binary)
+            found = shutil.which(self.binary) or next(
+                (str(p) for p in map(lambda s: Path(os.path.expandvars(os.path.expanduser(s))), self.places)
+                 if p.is_file()), None)
             return [found] if found else None
         if cmd.lower().endswith(".py"):
             return [sys.executable, cmd]
         found = shutil.which(cmd) or (cmd if Path(cmd).is_file() else None)
         return [found] if found else None
+
+    places: tuple[str, ...] = ()    # where its installer puts it, for a PATH not yet told
 
     def mode(self, conf: dict) -> str:
         m = conf.get("mode")
@@ -108,6 +114,14 @@ class Agent:
 
     def resume(self, cmd: list[str], session: str) -> list[str]:
         raise NotImplementedError
+
+    def stdin(self, prompt: str) -> str:
+        """The turn's words as the agent takes them on its input."""
+        return prompt
+
+    def limit(self, conf: dict) -> dict | None:
+        """The limit per turn, as the interface names it when it is reached."""
+        return None
 
     def prepare(self, folder: Path, conf: dict) -> dict:
         """Made ready in the folder before a turn; the environment to add."""
@@ -154,6 +168,9 @@ class Claude(Agent):
 
     def resume(self, cmd, session):
         return [*cmd, "--resume", session]
+
+    def limit(self, conf):
+        return {"usd": self.budget(conf)}
 
     def read(self, ev, turn, folder):
         kind = ev.get("type")
@@ -238,6 +255,9 @@ class Gemini(Agent):
 
     def resume(self, cmd, session):
         return [*cmd, "--resume", session]
+
+    def limit(self, conf):
+        return {"turns": conf.get("max_turns")}
 
     def prepare(self, folder, conf):
         """The limit of model turns, in the folder's own settings for the Gemini
@@ -381,6 +401,150 @@ class Gemini(Agent):
         return out
 
 
+# ----- Antigravity CLI -------------------------------------------------------
+
+LOCAL_LINK = re.compile(r"\[([^\]]+)\]\(file:///[^)]+\)")
+REQUEST = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.S)
+
+
+def _plain(text: str) -> str:
+    """Antigravity links every file it names to the file on the disk: the name stays."""
+    return LOCAL_LINK.sub(r"\1", text or "").strip()
+
+
+class Antigravity(Agent):
+    """Google's agent on a Google subscription, by its command line ``agy``.
+
+    The turn's words go in as one message of its stream input; the stream out
+    tells each step as it starts and ends, the words in pieces. The rules come
+    from AGENTS.md (it reads GEMINI.md as well). It has no limit of rounds or
+    cost; a turn is stopped after a time."""
+
+    id, name, program, binary, guide = "antigravity", "Antigravity", "Antigravity CLI", "agy", "AGENTS.md"
+    # auto: it judges what is safe, commands included; accept-edits: files only,
+    # every command refused, as there is no one to ask
+    modes = ("auto", "accept-edits")
+    defaults = {"command": "", "mode": "auto", "model": "", "max_minutes": 20}
+    places = ("%LOCALAPPDATA%/agy/bin/agy.exe", "~/.local/bin/agy")
+
+    @staticmethod
+    def minutes(conf: dict) -> int:
+        try:
+            return max(int(float(conf.get("max_minutes") or 0)), 0)
+        except (TypeError, ValueError):
+            return 0
+
+    def args(self, cmd, conf, session, new_id, effort):
+        args = [*cmd, "--input-format", "stream-json", "--output-format", "stream-json", "--mode", self.mode(conf)]
+        if session:
+            args += ["--conversation", session]
+        if conf.get("model"):
+            args += ["--model", conf["model"]]
+        if self.minutes(conf):
+            args += ["--print-timeout", f"{self.minutes(conf)}m"]
+        return args
+
+    def resume(self, cmd, session):
+        return [*cmd, "--conversation", session]
+
+    def stdin(self, prompt):
+        return json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
+
+    def limit(self, conf):
+        return {"minutes": self.minutes(conf)}
+
+    @staticmethod
+    def _args(params) -> dict:
+        """A step's parameters; its record keeps each value written as JSON again."""
+        out = {}
+        for k, v in (params or {}).items() if isinstance(params, dict) else ():
+            if isinstance(v, str) and v[:1] in "\"[{":
+                try:
+                    v = json.loads(v)
+                except ValueError:
+                    pass
+            out[k] = v
+        return out
+
+    def read(self, ev, turn, folder):
+        kind = ev.get("event")
+        if kind == "init":
+            turn.session = ev.get("conversation_id") or turn.session
+        elif kind == "step_update":
+            st = ev.get("step_update") or {}
+            turn.session = st.get("conversation_id") or turn.session
+            step, state = st.get("step_index"), st.get("state")
+            if st.get("step_type") == "agent_response":
+                if st.get("text_delta"):
+                    turn.held.append(st["text_delta"])
+                if state == "DONE" and (said := _plain("".join(turn.held))):
+                    turn.held.clear()
+                    yield "text", said
+            elif st.get("step_type") == "tool" and state in ("DONE", "ERROR") and step not in turn.seen:
+                turn.seen.add(step)
+                info = st.get("tool_info") or {}
+                line = tool_line(info.get("name") or st.get("tool_name", ""), self._args(info.get("parameters")), folder)
+                yield "tool", line if state == "DONE" else f"✗ {line}"
+        elif kind == "result":
+            turn.held.clear()
+            turn.ended = True
+            r = ev.get("result") or {}
+            turn.session = r.get("conversation_id") or turn.session
+            turn.answer = _plain(r.get("response") or "")
+            turn.tokens = r.get("usage")
+            if r.get("status") != "SUCCESS":
+                turn.limit = r.get("finished_reason") == "print_timeout"
+                if not turn.limit:
+                    turn.error = r.get("error") or "error"
+
+    def finish(self, turn):
+        # the stream names no model; its record names the one of each step
+        if not turn.model and turn.session:
+            for rec in reversed(self._records(turn.session)):
+                if rec.get("model"):
+                    turn.model = rec["model"]
+                    break
+        return ()
+
+    @staticmethod
+    def _home() -> Path:
+        return Path.home() / ".gemini" / "antigravity-cli"
+
+    def transcript(self, session: str) -> Path | None:
+        logs = self._home() / "brain" / session / ".system_generated" / "logs"
+        return next((p for p in (logs / "transcript.jsonl", logs / "transcript_full.jsonl") if p.is_file()), None) \
+            if session else None
+
+    def _records(self, session: str) -> list[dict]:
+        path = self.transcript(session)
+        out = []
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if path else ():
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(d, dict):
+                out.append(d)
+        return out
+
+    def messages(self, session, folder):
+        out: list[dict] = []
+        for r in self._records(session):
+            at, kind = r.get("created_at"), r.get("type")
+            if kind == "USER_INPUT":
+                said = r.get("content") or ""
+                m = REQUEST.search(said)
+                if shown := _user_text(m.group(1) if m else said):
+                    out.append({"role": "user", "text": shown, "at": at})
+            elif kind == "PLANNER_RESPONSE":
+                if said := _plain(r.get("content") or ""):
+                    out.append({"role": "agent", "text": said, "at": at})
+                for call in r.get("tool_calls") or []:
+                    out.append({"role": "tool", "text": tool_line(call.get("name", ""), self._args(call.get("args")), folder),
+                                "at": at})
+        return out
+
+
 # ----- Codex CLI -------------------------------------------------------------
 
 class Codex(Agent):
@@ -459,7 +623,7 @@ class Codex(Agent):
         return out
 
 
-AGENTS: dict[str, Agent] = {a.id: a for a in (Claude(), Gemini(), Codex())}
+AGENTS: dict[str, Agent] = {a.id: a for a in (Claude(), Gemini(), Antigravity(), Codex())}
 DEFAULT = "claude"
 
 
