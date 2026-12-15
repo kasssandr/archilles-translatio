@@ -1,0 +1,126 @@
+"""Help by other agents than Claude Code: the Gemini CLI and Codex, each read
+through its own adapter, their changes offered the same way."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from conftest import wait
+from test_assist import _calls, _project, _turn
+
+HERE = Path(__file__).parent
+
+
+@pytest.fixture()
+def gemini(env, monkeypatch):
+    from translatio import settings
+    monkeypatch.setenv("GEMINI_CLI_HOME", str(env / "gemini-home"))
+    settings.save({"assist": {"agent": "gemini", "gemini": {"command": str(HERE / "fake_gemini.py")}}})
+
+
+@pytest.fixture()
+def codex(env, monkeypatch):
+    from translatio import settings
+    monkeypatch.setenv("CODEX_HOME", str(env / "codex-home"))
+    settings.save({"assist": {"agent": "codex", "codex": {"command": str(HERE / "fake_codex.py")}}})
+
+
+def test_gemini_turns_go_on_in_its_own_session(client, env, gemini):
+    from translatio import settings
+    pid = _project(client)
+    first = _turn(client, pid, "CORRECT it")
+    assert first["status"] == "done", first
+    r = first["result"]
+    assert r["agent"] == "gemini" and r["changes"] == 1 and r["answer"].startswith("Done")
+    # the words that came in pieces are passed on whole, before the step they precede
+    from translatio import jobs
+    said = [(e["message"], e.get("text") or e.get("line")) for e in jobs.get(first["id"]).events
+            if e["message"] in ("assist_text", "assist_tool")]
+    assert said == [("assist_text", "Let me look."), ("assist_tool", "replace assist/draft-master.md"),
+                    ("assist_text", "Done: draft-master.md.")]
+    call = _calls(env, pid)[0]
+    assert "--resume" not in call["args"] and call["args"][call["args"].index("--approval-mode") + 1] == "auto_edit"
+    assert call["prompt"].startswith("<translatio>") and "GEMINI.md in this folder" in call["prompt"]
+    folder = settings.root() / pid
+    assert (folder / "GEMINI.md").read_text(encoding="utf-8").startswith("# This folder is a Translatio project")
+    assert json.loads((folder / ".gemini" / "settings.json").read_text())["model"]["maxSessionTurns"] == 60
+
+    review = client.get(f"/api/projects/{pid}/proposals/{r['proposal']}").json()
+    assert review["author"] == "gemini" and len(review["hunks"]) == 1
+
+    # the next turn goes on in Gemini's own session, by its id
+    session = next(s for s in client.get(f"/api/projects/{pid}/assist?stage=master").json()["sessions"])
+    assert session["agent"] == "gemini" and session["native"] and session["native"] != session["id"]
+    second = _turn(client, pid, "and MORE", session=r["session"])["result"]
+    args = _calls(env, pid)[1]["args"]
+    assert args[args.index("--resume") + 1] == session["native"] and second["changes"] == 2
+
+    msgs = client.get(f"/api/projects/{pid}/assist/sessions/{r['session']}").json()["messages"]
+    assert [m["role"] for m in msgs] == ["user", "agent", "tool"] * 2
+    assert msgs[0]["text"] == "CORRECT it" and msgs[2]["text"] == "replace assist/draft-master.md"
+
+    # in a terminal: Gemini's own session, resumed
+    from translatio import assist
+    opened = []
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(assist.subprocess, "Popen", lambda args, **kw: opened.append(args))
+        t = client.post(f"/api/projects/{pid}/assist/sessions/{r['session']}/terminal").json()
+    assert session["native"] in t["command"] and "--resume" in opened[0]
+
+
+def test_gemini_stopped_at_its_limit_and_failing(client, env, gemini):
+    pid = _project(client)
+    r = _turn(client, pid, "CORRECT and LIMIT")["result"]
+    assert r["limit_reached"] == {"agent": "gemini", "turns": 60} and not r["error"] and r["changes"] == 1
+    end = _turn(client, pid, "FAIL", session=r["session"])
+    assert end["status"] == "done" and end["result"]["error"] and "no quota" in end["result"]["error_text"]
+
+
+def test_codex_turns_and_its_record(client, env, codex):
+    pid = _project(client)
+    r = _turn(client, pid, "CORRECT it")["result"]
+    assert r["agent"] == "codex" and r["changes"] == 1 and not r["error"]
+    call = _calls(env, pid)[0]["args"]
+    assert call[:1] == ["exec"] and "--json" in call and call[-1] == "-"
+    assert call[call.index("--sandbox") + 1] == "workspace-write"
+    from translatio import settings
+    assert (settings.root() / pid / "AGENTS.md").is_file()
+
+    session = client.get(f"/api/projects/{pid}/assist?stage=master").json()["sessions"][0]
+    second = _turn(client, pid, "and MORE", session=r["session"])["result"]
+    args = _calls(env, pid)[1]["args"]
+    assert args[:3] == ["exec", "resume", session["native"]] and second["changes"] == 2
+
+    msgs = client.get(f"/api/projects/{pid}/assist/sessions/{r['session']}").json()["messages"]
+    assert [m["role"] for m in msgs] == ["user", "tool", "agent"] * 2 and msgs[0]["text"] == "CORRECT it"
+    assert msgs[1]["text"] == "shell cat assist/draft-master.md"
+
+    end = _turn(client, pid, "FAIL", session=r["session"])
+    assert end["status"] == "done" and end["result"]["error"] and "credits" in end["result"]["error_text"]
+
+
+def test_a_conversation_stays_with_its_agent(client, env, gemini, monkeypatch):
+    from translatio import settings
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(env / "claude"))
+    pid = _project(client)
+    r = _turn(client, pid, "CORRECT it")["result"]
+    settings.save({"assist": {"agent": "claude", "claude": {"command": str(HERE / "fake_claude.py")}}})
+    again = _turn(client, pid, "and MORE", session=r["session"])["result"]
+    assert again["agent"] == "gemini"
+    fresh = _turn(client, pid, "a question")["result"]
+    assert fresh["agent"] == "claude"
+    info = client.get("/api/assist").json()
+    assert info["agent"] == "claude" and info["agents"]["gemini"]["available"]
+
+
+def test_the_settings_of_claudes_help_carry_over(env):
+    from translatio import paths, settings
+    p = paths.config_dir() / "settings.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"assist": {"command": "C:/bin/claude.exe", "permission_mode": "acceptEdits",
+                                        "model": "sonnet", "max_budget_usd": 3}}), encoding="utf-8")
+    a = settings.load()["assist"]
+    assert a["agent"] == "claude" and "command" not in a
+    assert a["claude"] == {"command": "C:/bin/claude.exe", "mode": "acceptEdits", "model": "sonnet", "max_budget_usd": 3}
+    assert a["gemini"]["mode"] == "auto_edit"

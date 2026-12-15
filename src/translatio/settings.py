@@ -42,12 +42,21 @@ DEFAULTS: dict = {
     # The design production sets a PDF in where its order leaves it to the
     # text: an essay (one chapter at most) and a book (docs/GLOSSARY.md).
     "design": {"essay": "plain", "book": "ornamented"},
-    # Claude's help (assist.py): Claude Code on this machine, under the
-    # person's own login. ``command`` empty is "claude" as found on the PATH;
-    # ``permission_mode`` is Claude Code's own (auto, acceptEdits,
-    # bypassPermissions); ``model`` empty is Claude Code's choice.
-    "assist": {"command": "", "permission_mode": "auto", "model": "", "max_budget_usd": 5},
+    # Help by an agent (assist.py, agents.py): a coding agent on this machine,
+    # under the person's own login; ``agent`` is the one new conversations go
+    # to. For each: ``command`` empty is its program as found on the PATH,
+    # ``mode`` how freely it may act in its own terms, ``model`` empty its own
+    # choice, and its limit per turn where it has one.
+    "assist": {
+        "agent": "claude",
+        "claude": {"command": "", "mode": "auto", "model": "", "max_budget_usd": 5},
+        "gemini": {"command": "", "mode": "auto_edit", "model": "", "max_turns": 60},
+        "codex": {"command": "", "mode": "workspace-write", "model": ""},
+    },
 }
+
+# Settings of Claude's help from before there was a choice of agent.
+_OLD_ASSIST = {"command": "command", "permission_mode": "mode", "model": "model", "max_budget_usd": "max_budget_usd"}
 
 _lock = threading.Lock()
 
@@ -66,6 +75,10 @@ def _merge(base: dict, over: dict) -> dict:
 def _stored() -> dict:
     p = _path()
     data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    old = data.get("assist")
+    if isinstance(old, dict) and set(old) & set(_OLD_ASSIST):
+        claude = {new: old.pop(k) for k, new in _OLD_ASSIST.items() if k in old}
+        old["claude"] = {**claude, **(old.get("claude") or {})}
     return _merge(DEFAULTS, data)
 
 

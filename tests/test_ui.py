@@ -644,7 +644,8 @@ def test_claudes_help_beside_the_editor(server, client, env, engine, monkeypatch
     from pathlib import Path
     from translatio import assist
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(env / "claude"))
-    monkeypatch.setattr(assist, "command", lambda: [sys.executable, str(Path(__file__).parent / "fake_claude.py")])
+    from translatio import settings
+    settings.save({"assist": {"claude": {"command": str(Path(__file__).parent / "fake_claude.py")}}})
     pid = client.post("/api/projects", files={"file": ("a.md", b"# A\n\nText.\n\nMore text.\n", "text/markdown")}).json()["id"]
     wait(client, client.post(f"/api/projects/{pid}/scriptor").json()["id"])
 
@@ -670,7 +671,7 @@ def test_claudes_help_beside_the_editor(server, client, env, engine, monkeypatch
         page.locator(".assist textarea").fill("CORRECT this")
         page.locator(".assist").get_by_role("button", name="Send", exact=True).click()
         page.wait_for_selector(".assist .a-proposal", timeout=30000)
-        assert "Done" in page.locator(".assist .a-claude").last.inner_text()
+        assert "Done" in page.locator(".assist .a-agent").last.inner_text()
         page.locator(".assist").get_by_role("button", name="Review…", exact=True).click()
         page.wait_for_selector(".modal .hunk")
         assert page.locator(".modal .hunk").count() == 1
@@ -680,5 +681,51 @@ def test_claudes_help_beside_the_editor(server, client, env, engine, monkeypatch
         # the panel stays open on the next stage, with its own conversations
         page.goto(f"{server}/#/p/{pid}/preparation")
         page.wait_for_function("() => document.querySelector('.assist header').innerText.includes('Preparation')")
+        browser.close()
+        assert errors == []
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_the_agent_for_new_conversations_is_chosen_in_the_settings(server, client, env, engine, monkeypatch):
+    from pathlib import Path
+    from translatio import settings
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(env / "claude"))
+    monkeypatch.setenv("GEMINI_CLI_HOME", str(env / "gemini-home"))
+    here = Path(__file__).parent
+    settings.save({"assist": {"claude": {"command": str(here / "fake_claude.py")},
+                              "gemini": {"command": str(here / "fake_gemini.py")}}})
+    pid = client.post("/api/projects", files={"file": ("a.md", b"# A\n\nText.\n\nMore text.\n", "text/markdown")}).json()["id"]
+    wait(client, client.post(f"/api/projects/{pid}/scriptor").json()["id"])
+
+    with pw_api.sync_playwright() as pw:
+        try:
+            browser = getattr(pw, engine).launch()
+        except Exception as e:
+            pytest.skip(f"{engine} not available: {e}")
+        page = browser.new_page(viewport={"width": 1400, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("localStorage.setItem('translatio.lang','en')")
+        page.goto(f"{server}/#/settings")
+        sel = page.locator("select").filter(has_text="Gemini CLI")
+        sel.select_option("gemini")
+        assert page.get_by_text("Limit per turn (model turns)").is_visible()
+        assert not page.get_by_text("Limit per turn ($)").is_visible()
+        page.get_by_role("button", name="Save", exact=True).click()
+        page.wait_for_timeout(300)
+        assert settings.load()["assist"]["agent"] == "gemini"
+
+        page.goto(f"{server}/#/p/{pid}/master")
+        page.wait_for_selector(".cm-content")
+        assert page.locator("#assist-btn").inner_text() == "✦ Gemini"
+        page.locator("#assist-btn").click()
+        page.locator(".assist textarea").fill("CORRECT this")
+        page.locator(".assist").get_by_role("button", name="Send", exact=True).click()
+        page.wait_for_selector(".assist .a-proposal", timeout=30000)
+        assert "Gemini's proposal: one change" in page.locator(".assist .a-proposal").inner_text()
+        assert "Done" in page.locator(".assist .a-agent").last.inner_text()
+        page.locator(".assist").get_by_role("button", name="Review…", exact=True).click()
+        page.wait_for_selector(".modal .hunk")
+        assert "Gemini's proposal" in page.locator(".modal h2").inner_text()
         browser.close()
         assert errors == []

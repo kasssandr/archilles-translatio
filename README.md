@@ -96,34 +96,40 @@ with `--close` the stage is closed and the next on the project's way opens. A tr
 handed in names the tool and models it was made with, as the colophon is to name them;
 without them the colophon says it is a translation and claims no tool.
 
-### Claude's help
+### Help by an agent
 
 Where a text resists (a passage the OCR garbled, notes out of order, a chapter to make ready
-for translation by an API, a paragraph no model gets right), **✦ Claude** in the top bar of
-every stage opens a conversation with [Claude Code](https://claude.com/claude-code) beside the
-editor. It runs on your machine, in the project's folder, under your own Claude login: no API
-key of Translatio's is involved. The selection in the editor can go along with your words, and
-Claude is told the project, the stage, the open findings and notes. It reads what it needs
-itself: the pages of the original, the versions, the decisions of stage 3.
+for translation by an API, a paragraph no model gets right), the button in the top bar of
+every stage (**✦ Claude**, **✦ Gemini** or **✦ Codex**) opens a conversation with a coding
+agent beside the editor: [Claude Code](https://claude.com/claude-code), the
+[Gemini CLI](https://github.com/google-gemini/gemini-cli) or
+[Codex](https://github.com/openai/codex). It runs on your machine, in the project's folder,
+under your own login with that agent: your subscription or quota, no API key of Translatio's.
+The settings choose the agent for new conversations; a conversation stays with the agent it
+began with. The selection in the editor can go along with your words, and the agent is told
+the project, the stage, the open findings and notes. It reads what it needs itself: the pages
+of the original, the versions, the decisions of stage 3. The folder's rules are written for it
+in the file it reads them from (`CLAUDE.md`, `GEMINI.md`, `AGENTS.md`).
 
-Claude changes the stage's text in a draft, never the text itself. When it is done, what it
+The agent changes the stage's text in a draft, never the text itself. When it is done, what it
 changed comes back as a proposal: all changes are selected, and you take them all or untick
 the ones you do not want; what you take becomes a new version. A second turn of the
 conversation goes on from the proposal not yet settled.
 
-A conversation can be taken on in a terminal (**Terminal** in the panel opens one with
-`claude --resume` in the project's folder) and back again: the panel shows what was said
-there, and **Fetch changes** turns what Claude changed in the draft into a proposal. The
-settings set how freely Claude Code may act (its own permission modes) and which model it
-uses.
+A conversation can be taken on in a terminal (**Terminal** in the panel opens the agent's own
+session there, `claude --resume` and the like, in the project's folder) and back again: the
+panel shows what was said there, and **Fetch changes** turns what the agent changed in the
+draft into a proposal. The settings set, for each agent, how freely it may act (in its own
+terms) and which model it uses.
 
-Every turn draws on the usage of your Claude subscription, and a large task can draw a lot.
-So Claude is told to ask before work beyond a short, bounded pass (rebuilding a text, going
-through a whole book, scripts to reconstruct notes), with a rough estimate of the effort, and
-to start only after a yes. Behind that rule stands a hard **limit per turn**: Claude Code stops
-a turn when it reaches the set amount, reckoned at API prices (under a subscription a measure
-of usage, not a bill; 5 dollars by default, 0 for none). What was changed until then is still
-offered as a proposal, and "go on" continues.
+Every turn draws on your subscription or quota, and a large task can draw a lot. So the agent
+is told to ask before work beyond a short, bounded pass (rebuilding a text, going through a
+whole book, scripts to reconstruct notes), with a rough estimate of the effort, and to start
+only after a yes. Behind that rule stands a hard **limit per turn** where the agent has one:
+Claude Code stops a turn at a set amount, reckoned at API prices (under a subscription a
+measure of usage, not a bill; 5 dollars by default), the Gemini CLI after a set number of
+model rounds (60 by default); 0 is no limit. Codex has none of its own. What was changed until
+then is still offered as a proposal, and "go on" continues.
 
 Two notes stand beside the text. The **colophon note** of an order goes into the colophon of
 every file it makes, behind the citation of the original: a remark on this edition, such as an
@@ -153,8 +159,8 @@ in the settings.
 Your API keys stay in a settings file in your user folder, never in a project. When you
 run a page correction, the page image and its text go to the provider you chose. With a
 local model nothing leaves your machine.
-Claude's help runs Claude Code under your own Claude login: what Claude reads in the
-project's folder goes to Anthropic, as in any session of Claude Code.
+Help by an agent runs the agent under your own login with it: what it reads in the project's
+folder goes to its maker (Anthropic, Google, OpenAI), as in any session of that agent.
 
 ## Development
 

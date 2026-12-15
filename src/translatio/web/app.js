@@ -3,7 +3,7 @@ import { api } from "./api.js";
 import { t, finding, setLang, getLang } from "./i18n.js";
 import { h, toast, fail, modal, follow, fmt } from "./ui.js";
 import { createEditor } from "./editor.js";
-import { assistFollow, assistChanged, assistInfo, setAssistHooks, toggleAssist } from "./assist.js";
+import { agentWords, assistFollow, assistChanged, assistInfo, isAgent, setAssistHooks, toggleAssist } from "./assist.js";
 
 const STAGES = ["intake", "master", "preparation", "translation", "production"];
 const PROVIDER_NAMES = { gemini: "Gemini", anthropic: "Anthropic", openai: "OpenAI-compatible", deepl: "DeepL" };
@@ -43,8 +43,8 @@ function setTop(project, stage) {
   noteBtn.hidden = !project; assistBtn.hidden = !project;
   assistFollow(project, stage);
   if (!project) return;
-  assistBtn.textContent = t("assist_button");
-  assistBtn.title = t("assist_button_title");
+  assistBtn.textContent = t("assist_button", agentWords());
+  assistBtn.title = t("assist_button_title", agentWords());
   assistBtn.onclick = () => { toggleAssist(project, stage); assistBtn.classList.toggle("on", !document.getElementById("assist").hidden); };
   assistBtn.classList.toggle("on", !document.getElementById("assist").hidden);
   noteBtn.textContent = "✎ " + t("work_note");
@@ -100,7 +100,8 @@ async function route() {
   } catch (e) { fail(e); }
 }
 window.addEventListener("hashchange", route);
-window.addEventListener("DOMContentLoaded", route);
+// the agent's name goes on the button of every stage: known before the first view
+window.addEventListener("DOMContentLoaded", async () => { await assistInfo(); route(); });
 
 // After an update the page is new at once, the server only after a restart.
 // A server older than this check does not answer "stale" at all.
@@ -945,11 +946,11 @@ async function reviewView(p, stage) {
           assistChanged();
         } catch (e) { fail(e); }
       };
-      const byClaude = pr.author === "claude";
+      const byAgent = isAgent(pr.author), A = agentWords(pr.author);
       return h("div", {},
-        h("h2", {}, t(byClaude ? "proposal_claude" : "proposal_title")),
-        pr.stale ? h("p", { class: "muted" }, t(byClaude ? "stale_any" : "stale"))
-          : h("p", { class: "muted" }, byClaude ? t(pr.hunks.length === 1 ? "proposal_claude_info_1" : "proposal_claude_info", { n: pr.hunks.length }) : t("proposal_info", { n: pr.hunks.length, pages: pr.pages.length, failed })),
+        h("h2", {}, t(byAgent ? "proposal_agent" : "proposal_title", A)),
+        pr.stale ? h("p", { class: "muted" }, t(byAgent ? "stale_any" : "stale"))
+          : h("p", { class: "muted" }, byAgent ? t(pr.hunks.length === 1 ? "proposal_agent_info_1" : "proposal_agent_info", { n: pr.hunks.length }) : t("proposal_info", { n: pr.hunks.length, pages: pr.pages.length, failed })),
         pr.failures.length ? h("ul", { class: "small muted" }, pr.failures.map((f) => h("li", {}, `${t("page_short", { page: f.page })}: ${f.reason}`))) : null,
         h("div", { class: "actions" }, h("button", { class: "ghost", onclick: () => checks.forEach((c) => (c.checked = true)) }, t("select_all")),
           h("button", { class: "ghost", onclick: () => checks.forEach((c) => (c.checked = false)) }, t("select_none"))),
@@ -1387,7 +1388,7 @@ async function reviewView(p, stage) {
     } else {
       api.get(`/api/projects/${pid}`).then((pp) => {
         for (const pr of pp.proposals.filter((x) => (x.stage || "master") === stage)) sideBody.prepend(h("div", { class: "item question", onclick: () => proposalView(pr.id) },
-          h("div", { class: "where" }, pr.created.slice(0, 16).replace("T", " ")), `${t("open_proposal")} · ${pr.author === "claude" ? "Claude" : pr.model}`));
+          h("div", { class: "where" }, pr.created.slice(0, 16).replace("T", " ")), `${t("open_proposal")} · ${isAgent(pr.author) ? agentWords(pr.author).agent : pr.model}`));
       }).catch(() => {});
       for (const v of versions.slice().reverse()) sideBody.append(h("div", { class: "item" },
         h("div", { class: "where" }, `${v.created.slice(0, 16).replace("T", " ")} · ${t("v_" + v.author)}${v.model ? ` · ${v.model}` : ""}`),
@@ -1576,14 +1577,48 @@ async function settingsView() {
     taskInputs[tk] = { prov, model };
     return [h("label", {}, t("task_" + tk)), h("div", { style: "display:flex;gap:8px" }, prov, model)];
   });
-  const ai = await assistInfo().catch(() => ({}));
+  // help by an agent: the one for new conversations, and the settings of each
+  const ai = await assistInfo().catch(() => ({ agents: {} }));
   const sa = s.assist || {};
-  const assistCmd = h("input", { value: sa.command || "", placeholder: ai.command || "claude", style: "width:100%" });
-  const assistMode = h("select", {}, ["auto", "acceptEdits", "bypassPermissions"].map((v) =>
-    h("option", { value: v, selected: (sa.permission_mode || "auto") === v }, t("assist_mode_" + v))));
-  const assistModel = h("input", { value: sa.model || "", placeholder: t("assist_model_hint") });
-  const assistBudget = h("input", { type: "number", min: "0", step: "1", style: "width:7em",
-    value: sa.max_budget_usd ?? 5 });
+  const agentIds = Object.keys(ai.agents || {}).length ? Object.keys(ai.agents) : ["claude"];
+  const agentConf = {}, agentRows = {};
+  for (const id of agentIds) {
+    const a = (ai.agents || {})[id] || { name: id, program: id, modes: [], available: false };
+    const c = sa[id] || {};
+    const f = agentConf[id] = {
+      command: h("input", { value: c.command || "", placeholder: a.command || id, style: "width:100%" }),
+      mode: h("select", {}, (a.modes || []).map((v) => h("option", { value: v, selected: (c.mode || a.modes[0]) === v }, t("assist_mode_" + v)))),
+      model: h("input", { value: c.model || "", placeholder: t("assist_model_hint") }),
+    };
+    const limit = [];
+    if (id === "claude") {
+      f.max_budget_usd = h("input", { type: "number", min: "0", step: "1", style: "width:7em", value: c.max_budget_usd ?? 5 });
+      limit.push(h("label", {}, t("assist_budget")), h("div", {}, f.max_budget_usd, h("div", { class: "small muted" }, t("assist_budget_hint"))));
+    } else if (id === "gemini") {
+      f.max_turns = h("input", { type: "number", min: "0", step: "10", style: "width:7em", value: c.max_turns ?? 60 });
+      limit.push(h("label", {}, t("assist_turns")), h("div", {}, f.max_turns, h("div", { class: "small muted" }, t("assist_turns_hint"))));
+    } else if (id === "codex") {
+      limit.push(h("div", { class: "small muted", style: "grid-column: 1 / -1" }, t("assist_codex_hint")));
+    }
+    agentRows[id] = h("div", { class: "card form" },
+      h("label", {}, t("assist_command")), h("div", {}, f.command,
+        h("div", { class: "small muted" }, a.available ? t("assist_found", { cmd: a.command }) : t("assist_none", agentWords(id)))),
+      h("label", {}, t("assist_mode")), f.mode,
+      h("label", {}, t("assist_model")), f.model, ...limit);
+  }
+  const agentSel = h("select", { onchange: () => { for (const id of agentIds) agentRows[id].hidden = id !== agentSel.value; } },
+    agentIds.map((id) => h("option", { value: id, selected: (sa.agent || "claude") === id },
+      `${(ai.agents[id] || {}).program || id}${(ai.agents[id] || {}).available ? "" : " —"}`)));
+  for (const id of agentIds) agentRows[id].hidden = id !== agentSel.value;
+  const assistSettings = () => {
+    const out = { agent: agentSel.value };
+    for (const [id, f] of Object.entries(agentConf)) {
+      out[id] = { command: f.command.value.trim(), mode: f.mode.value, model: f.model.value.trim() };
+      if (f.max_budget_usd) out[id].max_budget_usd = Math.max(+f.max_budget_usd.value || 0, 0);
+      if (f.max_turns) out[id].max_turns = Math.max(Math.round(+f.max_turns.value || 0), 0);
+    }
+    return out;
+  };
   const prices = h("textarea", { rows: 4, style: "width:100%;font-family:var(--mono)", placeholder: "gemini-3.8-flash 0.30 2.50" },
     Object.entries(s.prices || {}).map(([m, [i, o]]) => `${m} ${i} ${o}`).join("\n"));
   main.append(h("div", { class: "page" }, h("h1", {}, t("settings")),
@@ -1597,13 +1632,9 @@ async function settingsView() {
     h("h2", {}, t("s_providers")), h("div", { class: "card form" }, provRows),
     h("h2", {}, t("s_tasks")), h("div", { class: "card form" }, taskRows),
     h("h2", {}, t("s_assist")), h("div", { class: "card form" },
-      h("label", {}, t("assist_command")), h("div", {}, assistCmd,
-        h("div", { class: "small muted" }, ai.available ? t("assist_found", { cmd: ai.command }) : t("assist_none"))),
-      h("label", {}, t("assist_mode")), assistMode,
-      h("label", {}, t("assist_model")), assistModel,
-      h("label", {}, t("assist_budget")), h("div", {}, assistBudget,
-        h("div", { class: "small muted" }, t("assist_budget_hint"))),
+      h("label", {}, t("assist_agent")), agentSel,
       h("div", { class: "small muted", style: "grid-column: 1 / -1" }, t("s_assist_hint"))),
+    ...agentIds.map((id) => agentRows[id]),
     h("h2", {}, t("s_prices")), h("div", { class: "card" }, prices, h("div", { class: "small muted" }, t("prices_hint"))),
     h("h2", {}, t("s_glossaries")), await glossaryCard(),
     h("div", { class: "actions" }, h("button", { class: "primary", onclick: async () => {
@@ -1616,9 +1647,9 @@ async function settingsView() {
       try {
         await api.put("/api/settings", { root: root.value.trim(), output_dir: outDir.value.trim(), calibre_library: calibreLib.value.trim(), providers, tasks, prices: pr,
           design: { essay: designEssay.value, book: designBook.value },
-          assist: { command: assistCmd.value.trim(), permission_mode: assistMode.value, model: assistModel.value.trim(),
-            max_budget_usd: Math.max(+assistBudget.value || 0, 0) } });
+          assist: assistSettings() });
         applyTheme(theme.value);
+        await assistInfo();
         toast(t("saved")); route();
       } catch (e) { fail(e); }
     } }, t("save")))));
