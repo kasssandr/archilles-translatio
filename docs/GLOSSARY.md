@@ -87,15 +87,16 @@ bar of every stage, shown in the list of projects and by `translatio note`, `sho
 It is not one of the notes in the text (`notes.json`), which are anchored to a place and belong
 to a stage.
 
-## Claude's help
+## Help by an agent
 
 | Code | English | Deutsch | Meaning |
 |---|---|---|---|
-| `assist` | Claude's help | Claudes Hilfe | Claude Code, called from the panel beside a stage: on this machine, in the project's folder, under the person's own Claude login |
-| `session` | conversation | Gespräch | one of Claude Code's sessions, kept by Claude Code; it can be taken on in a terminal and back |
-| `draft` | draft | Entwurf | the copy of a stage's text Claude changes (`assist/draft-<stage>.md`); the text itself is changed only through a proposal |
+| `assist` | help by an agent | Hilfe durch einen Agenten | an agent called from the panel beside a stage: on this machine, in the project's folder, under the person's own login with it |
+| `agent` | agent | Agent | the program that helps: `claude` (Claude Code), `gemini` (Gemini CLI), `codex` (Codex CLI); one adapter each in `agents.py` |
+| `session` | conversation | Gespräch | one of the agent's sessions, kept by the agent; it stays with the agent it began with and can be taken on in a terminal and back |
+| `draft` | draft | Entwurf | the copy of a stage's text the agent changes (`assist/draft-<stage>.md`); the text itself is changed only through a proposal |
 | `proposal` | proposal | Vorschlag | a changed text offered for a stage, change by change; what the person accepts becomes a version. The page correction makes them too |
-| `max_budget_usd` | limit per turn | Grenze je Durchgang | the most one turn of Claude's help may cost, reckoned at API prices; Claude Code stops the turn there |
+| `max_budget_usd`, `max_turns` | limit per turn | Grenze je Durchgang | where the agent stops a turn: Claude Code at a cost reckoned at API prices, the Gemini CLI after a number of model rounds |
 
 ## Production
 

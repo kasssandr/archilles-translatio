@@ -478,7 +478,7 @@ def discard_proposal(pid: str, prop: str):
     return {"ok": True}
 
 
-# ----- Claude's help ----------------------------------------------------------
+# ----- help by an agent ------------------------------------------------------
 
 def _assist_job(pid: str):
     return next((j for j in jobs.for_project(f"{pid}/assist") if j.status == "running"), None)
@@ -491,8 +491,8 @@ def assist_info():
 
 @app.get("/api/projects/{pid}/assist")
 def assist_state(pid: str, stage: str):
-    """The stage's conversations, newest first, the draft's state, Claude's
-    open proposals and a turn still running."""
+    """The stage's conversations, newest first, the draft's state, the
+    agents' open proposals and a turn still running."""
     p = _project(pid)
     if stage not in STAGES:
         raise HTTPException(404, "unknown stage")
@@ -500,7 +500,7 @@ def assist_state(pid: str, stage: str):
     return {**assist.available(),
             "sessions": sorted(assist.sessions(p, stage), key=lambda s: s["updated"], reverse=True),
             "draft": assist.draft_state(p, stage),
-            "proposals": [x for x in proposals.open_ones(p, stage) if x.get("author") == assist.AUTHOR]
+            "proposals": [x for x in proposals.open_ones(p, stage) if x.get("author") in assist.AUTHORS]
                          if stage in VERSIONED else [],
             "job": {**job.public(), "log": job.events} if job else None}
 
@@ -511,7 +511,7 @@ def assist_session(pid: str, sid: str):
     s = next((x for x in assist.sessions(p) if x["id"] == sid), None)
     if s is None:
         raise HTTPException(404, "no such conversation")
-    return {**s, "messages": assist.messages(sid, p.dir)}
+    return {**s, "messages": assist.messages(p, sid)}
 
 
 class AssistTurn(BaseModel):
@@ -528,8 +528,9 @@ def assist_turn(pid: str, body: AssistTurn):
         raise HTTPException(400, "unknown stage")
     if not body.message.strip():
         raise HTTPException(400, "no message")
-    if assist.command() is None:
-        raise HTTPException(400, "Claude Code was not found")
+    agent = assist.agent_for(p, body.session)
+    if agent.command() is None:
+        raise HTTPException(400, f"{agent.program} was not found")
     try:
         job = jobs.start("assist", f"{pid}/assist",
                          lambda j: assist.run(p, body.stage, body.session, body.message, body.selection, j))
@@ -552,7 +553,7 @@ def assist_collect(pid: str, body: AssistCollect):
     """The draft changed in a terminal, offered as a proposal."""
     p = _project(pid)
     if _assist_job(pid):
-        raise HTTPException(409, "Claude is still at work")
+        raise HTTPException(409, "the agent is still at work")
     return assist.collect(p, _versioned(body.stage)) or {"proposal": None, "changes": 0}
 
 

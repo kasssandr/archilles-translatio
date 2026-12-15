@@ -1,26 +1,27 @@
-"""Claude's help: Claude Code, called from the interface for the hard cases.
+"""Help in a stage: a coding agent (Claude Code, the Gemini CLI, Codex), called
+from the interface for the hard cases.
 
-Claude Code runs on this machine, under the person's own login, in the
+The agent runs on this machine, under the person's own login, in the
 project's folder: it reads there what it needs, the pages of the original,
 the versions, the notes, the decisions of stage 3. Nothing goes through an API
-key of Translatio's.
+key of Translatio's. How each agent is started and read is in ``agents``.
 
 The text of a stage is not written to unasked. At the start of each turn
 Translatio copies the stage's working copy into a draft (``assist/draft-<stage>.md``)
-and Claude changes the draft; when the turn ends, what Claude changed is
+and the agent changes the draft; when the turn ends, what it changed is
 offered as a proposal (``proposals``), each change accepted or refused, all of
 them preselected.
 
-A conversation is Claude Code's own session, kept by Claude Code. It can be
-taken on in a terminal (``claude --resume <id>`` in the project's folder) and
-back again: the conversation is read from Claude Code's transcript, so what
-was said in the terminal shows in the interface too, and the draft changed
-there becomes a proposal at the press of a button.
+A conversation is the agent's own session, kept by the agent. It can be taken
+on in a terminal (``claude --resume <id>`` and the like, in the project's
+folder) and back again: the conversation is read from the agent's own record,
+so what was said in the terminal shows in the interface too, and the draft
+changed there becomes a proposal at the press of a button.
 
 Kept in the project::
 
-    CLAUDE.md                 what Claude Code is told of the folder, its rules
-    assist/sessions.json      the conversations: id, stage, title, dates
+    CLAUDE.md, GEMINI.md, AGENTS.md   what the agent is told of the folder, its rules
+    assist/sessions.json      the conversations: id, agent, the agent's own id, stage, title, dates
     assist/draft-<stage>.md   the draft of a stage's text
     assist/drafts.json        each draft's base: the checksum of the working copy it was copied from
 """
@@ -29,7 +30,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -38,40 +38,15 @@ import time
 import uuid
 from pathlib import Path
 
-from translatio import anchors, checks, diffing, pipeline, proposals, settings
+from translatio import agents, anchors, checks, diffing, pipeline, proposals
 from translatio.jobs import Job
 from translatio.project import STAGES, VERSIONED, Project, ProjectError, now, sha
 
-AUTHOR = "claude"
-MODES = ("auto", "acceptEdits", "bypassPermissions")
-CONTEXT = re.compile(r"<translatio>.*?</translatio>\s*", re.S)
-
-
-# ----- Claude Code ---------------------------------------------------------
-
-def command() -> list[str] | None:
-    """How Claude Code is started: the command set in the settings, else
-    ``claude`` on the PATH; ``None`` where there is none."""
-    conf = settings.load().get("assist") or {}
-    cmd = (conf.get("command") or "").strip().strip('"')
-    if not cmd:
-        found = shutil.which("claude")
-        return [found] if found else None
-    if cmd.lower().endswith(".py"):
-        return [sys.executable, cmd]
-    found = shutil.which(cmd) or (cmd if Path(cmd).is_file() else None)
-    return [found] if found else None
+AUTHORS = tuple(agents.AGENTS)        # a proposal's author: the agent that made it
 
 
 def available() -> dict:
-    cmd = command()
-    conf = settings.load().get("assist") or {}
-    return {"available": cmd is not None, "command": cmd[-1] if cmd else None,
-            "permission_mode": conf.get("permission_mode") or "auto", "model": conf.get("model") or ""}
-
-
-def _config_dir() -> Path:
-    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    return agents.info()
 
 
 # ----- conversations -------------------------------------------------------
@@ -113,72 +88,39 @@ def _touch(project: Project, sid: str, **changes) -> dict:
     raise ProjectError(f"no conversation {sid}")
 
 
-def _new_session(project: Project, stage: str, message: str) -> dict:
+def _new_session(project: Project, stage: str, message: str, agent: agents.Agent) -> dict:
     title = " ".join(message.split())[:80]
-    s = {"id": str(uuid.uuid4()), "stage": stage, "title": title, "created": now(), "updated": now()}
+    s = {"id": str(uuid.uuid4()), "agent": agent.id, "stage": stage, "title": title,
+         "created": now(), "updated": now()}
     with project.lock:
         _save_sessions(project, sessions(project) + [s])
     return s
 
 
-def transcript(sid: str) -> Path | None:
-    """Claude Code's own record of the conversation, wherever it was held:
-    in the interface or in a terminal, both in the project's folder."""
-    root = _config_dir() / "projects"
-    found = sorted(root.glob(f"*/{sid}.jsonl"), key=lambda p: p.stat().st_mtime) if root.is_dir() else []
-    return found[-1] if found else None
+def agent_of(session: dict) -> agents.Agent:
+    return agents.get(session.get("agent"))
 
 
-def _tool_line(name: str, inp: dict, folder: Path | None = None) -> str:
-    """One step of Claude's in a line: the tool and what it was given, the
-    project's folder left out, which every step names."""
-    inp = inp if isinstance(inp, dict) else {}
-    what = (inp.get("file_path") or inp.get("path") or inp.get("command") or inp.get("pattern")
-            or inp.get("url") or inp.get("query") or inp.get("description") or "")
-    what = " ".join(str(what).split())
-    if folder is not None:
-        for form in {str(folder), str(folder).replace("\\", "/")}:
-            what = re.sub(r'^cd "?' + re.escape(form) + r'"?\s*(&&|;)\s*', "", what)
-            what = what.replace(form + "\\", "").replace(form + "/", "").replace(form, ".")
-    return f"{name} {what[:160]}".strip()
+def agent_for(project: Project, sid: str | None) -> agents.Agent:
+    """The agent a turn goes to: a conversation's own, a new one's the chosen."""
+    return agent_of(_session(project, sid)) if sid else agents.chosen()
 
 
-def messages(sid: str, folder: Path | None = None) -> list[dict]:
+def native(session: dict) -> str | None:
+    """The agent's own id of the conversation: Claude Code takes Translatio's,
+    the others give theirs on the first turn."""
+    if session.get("native"):
+        return session["native"]
+    return session["id"] if agent_of(session).id == "claude" else None
+
+
+def messages(project: Project, sid: str) -> list[dict]:
     """The conversation as the interface shows it: the person's words
-    (without the situation Translatio adds), Claude's answers, and one line
-    for each thing Claude did."""
-    path = transcript(sid)
-    if path is None:
-        return []
-    out: list[dict] = []
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        try:
-            d = json.loads(line)
-        except ValueError:
-            continue
-        if d.get("type") not in ("user", "assistant") or d.get("isSidechain") or d.get("isMeta"):
-            continue
-        msg = d.get("message") or {}
-        content = msg.get("content")
-        at = d.get("timestamp")
-        if d["type"] == "user":
-            texts = [content] if isinstance(content, str) else [
-                b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text"]
-            for text in texts:
-                if not text or text.lstrip().startswith(("<local-command", "<command-", "<system-reminder")):
-                    continue
-                shown = CONTEXT.sub("", text).strip()
-                if shown:
-                    out.append({"role": "user", "text": shown, "at": at})
-        else:
-            for b in content or []:
-                if not isinstance(b, dict):
-                    continue
-                if b.get("type") == "text" and b.get("text", "").strip():
-                    out.append({"role": "claude", "text": b["text"].strip(), "at": at})
-                elif b.get("type") == "tool_use":
-                    out.append({"role": "tool", "text": _tool_line(b.get("name", ""), b.get("input"), folder), "at": at})
-    return out
+    (without the situation Translatio adds), the agent's answers, and one line
+    for each thing it did."""
+    s = _session(project, sid)
+    own = native(s)
+    return agent_of(s).messages(own, project.dir) if own else []
 
 
 # ----- the draft ----------------------------------------------------------
@@ -198,15 +140,15 @@ def _save_drafts(project: Project, d: dict) -> None:
 
 def _open_proposal(project: Project, stage: str, sid: str, base_sha: str) -> dict | None:
     """The conversation's open proposal for the stage that still fits the
-    working copy: Claude goes on from it, so that a second turn adds to the first."""
+    working copy: the agent goes on from it, so that a second turn adds to the first."""
     for prop in reversed(proposals.open_ones(project, stage)):
-        if prop.get("author") == AUTHOR and prop.get("session") == sid and prop["base_sha"] == base_sha:
+        if prop.get("author") in AUTHORS and prop.get("session") == sid and prop["base_sha"] == base_sha:
             return proposals.load(project, prop["id"])
     return None
 
 
 def prepare_draft(project: Project, stage: str, sid: str) -> dict | None:
-    """Copy the stage's text into the draft Claude works on: the working copy,
+    """Copy the stage's text into the draft the agent works on: the working copy,
     or the conversation's open proposal where there is one. A draft changed
     since and not yet offered (a turn in the terminal) is kept."""
     if stage not in VERSIONED or not project.versions(stage):
@@ -242,7 +184,7 @@ def draft_state(project: Project, stage: str) -> dict:
 
 
 def collect(project: Project, stage: str, model: str = "") -> dict | None:
-    """Offer what Claude changed in the draft as a proposal. Returns the
+    """Offer what the agent changed in the draft as a proposal. Returns the
     proposal's id and its number of changes, or ``None`` where nothing changed."""
     with project.lock:
         known = _drafts(project).get(stage)
@@ -254,14 +196,18 @@ def collect(project: Project, stage: str, model: str = "") -> dict | None:
             return None
         base = project.working_text(stage)
         if sha(base) != known["base_sha"]:
-            raise ProjectError("the text changed while Claude worked on the draft; ask again")
+            raise ProjectError("the text changed while the agent worked on the draft; ask again")
         if text == base:
             return None
         sid = known.get("session")
+        try:
+            agent = agent_of(_session(project, sid))
+        except ProjectError:
+            agent = agents.get(None)
         for prop in proposals.open_ones(project, stage):
-            if prop.get("author") == AUTHOR and prop.get("session") == sid:
+            if prop.get("author") in AUTHORS and prop.get("session") == sid:
                 proposals.discard(project, prop["id"])      # this one holds all of it
-        prop = proposals.save(project, stage, known["base_sha"], text, author=AUTHOR, label="Claude",
+        prop = proposals.save(project, stage, known["base_sha"], text, author=agent.id, label=agent.name,
                               session=sid, model=model or None)
         drafts = _drafts(project)
         drafts[stage] = {**known, "draft_sha": sha(text), "from_proposal": prop["id"]}
@@ -269,10 +215,10 @@ def collect(project: Project, stage: str, model: str = "") -> dict | None:
         return {"proposal": prop["id"], "changes": len(diffing.diff(base, text))}
 
 
-# ----- what Claude is told ------------------------------------------------
+# ----- what the agent is told ------------------------------------------------
 
 EFFORT = """Effort: the person pays for your work out of the limited usage of their
-Claude subscription, and one large task can use up most of it. Before work
+subscription or quota, and one large task can use up most of it. Before work
 beyond a short, bounded pass, stop and ask first: say what you would do, how,
 and a rough estimate of the effort (small, medium, large; for large, about what
 share of a five-hour usage window). Start only after a yes. Large is, for
@@ -287,7 +233,7 @@ left, and ask before going on."""
 
 GUIDE = """# This folder is a Translatio project
 
-(Written by Translatio each time Claude's help is called; changes here are overwritten.)
+(Written by Translatio each time an agent's help is called; changes here are overwritten.)
 
 Translatio takes a scholarly text from PDF (or EPUB, DOCX, Markdown) to a
 faithful Markdown master and on to a translation and finished editions, stage by
@@ -343,11 +289,12 @@ called from there, or the conversation was taken on in a terminal.
 """
 
 
-def write_guide(project: Project) -> None:
+def write_guide(project: Project, agent: agents.Agent) -> None:
+    """The folder and its rules, in the file the agent reads them from."""
     pdf = project.data["original"].get("pdf")
     text = GUIDE.format(id=project.data["id"], original=project.data["original"]["file"],
                         pdf=f" (pages: {pdf})" if pdf else "", effort=EFFORT)
-    (project.dir / "CLAUDE.md").write_text(text, encoding="utf-8", newline="\n")
+    (project.dir / agent.guide).write_text(text, encoding="utf-8", newline="\n")
 
 
 def _stage_line(project: Project, stage: str) -> str:
@@ -361,7 +308,8 @@ def _stage_line(project: Project, stage: str) -> str:
     return ", ".join(parts)
 
 
-def context(project: Project, stage: str, selection: dict | None, *, first: bool, draft: dict | None) -> str:
+def context(project: Project, stage: str, selection: dict | None, *, first: bool, draft: dict | None,
+            guide: str = "CLAUDE.md") -> str:
     """The situation, put before the person's words: in full at the start of a
     conversation, the stage, the draft and the selection on every turn after."""
     d = project.data
@@ -372,7 +320,7 @@ def context(project: Project, stage: str, selection: dict | None, *, first: bool
                      + (f" ({d['year']})" if d.get("year") else "") + f"; {langs}")
         if d.get("published_in"):
             lines.append(f"Published in: {d['published_in']}")
-        lines.append("You are helping from inside Translatio; CLAUDE.md in this folder (the working "
+        lines.append(f"You are helping from inside Translatio; {guide} in this folder (the working "
                      "directory) describes the folder and the rules.")
         if d.get("work_note"):
             lines.append(f"The person's work note: {d['work_note']}")
@@ -409,50 +357,36 @@ def context(project: Project, stage: str, selection: dict | None, *, first: bool
 def _kill(proc: subprocess.Popen) -> None:
     if proc.poll() is not None:
         return
-    if os.name == "nt":       # Claude Code's own children (a shell, a tool) go with it
+    if os.name == "nt":       # the agent's own children (a shell, a tool) go with it
         subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
     else:
         proc.terminate()
 
 
-def _budget(conf: dict) -> float:
-    """The most one turn may cost, in the dollars Claude Code reckons as if the
-    API were paid (under a subscription a measure, not a bill); 0: no limit."""
-    try:
-        return max(float(conf.get("max_budget_usd") or 0), 0.0)
-    except (TypeError, ValueError):
-        return 0.0
-
-
 def run(project: Project, stage: str, sid: str | None, message: str, selection: dict | None, job: Job) -> dict:
-    """One turn of the conversation, in a job: Claude Code is called with the
+    """One turn of the conversation, in a job: the agent is called with the
     person's words and the situation, its answer and its steps go out as the
-    job's events, and what it changed in the draft becomes a proposal."""
+    job's events, and what it changed in the draft becomes a proposal. A new
+    conversation goes to the agent the settings name; one going on stays with
+    the agent it began with."""
     if stage not in STAGES:
         raise ProjectError(f"unknown stage {stage!r}")
-    cmd = command()
-    if cmd is None:
-        raise ProjectError("Claude Code was not found (settings: Claude's help)")
-    conf = settings.load().get("assist") or {}
     first = sid is None
-    session = _new_session(project, stage, message) if first else _session(project, sid)
+    agent = agent_for(project, sid)
+    cmd = agent.command()
+    if cmd is None:
+        raise ProjectError(f"{agent.program} was not found (settings: help)")
+    conf = agent.conf()
+    session = _new_session(project, stage, message, agent) if first else _session(project, sid)
     sid = session["id"]
     job.emit("assist_session", session=sid)
-    write_guide(project)
+    write_guide(project, agent)
     draft = prepare_draft(project, stage, sid)
-    prompt = context(project, stage, selection, first=first, draft=draft) + message.strip()
+    prompt = context(project, stage, selection, first=first, draft=draft, guide=agent.guide) + message.strip()
 
-    mode = conf.get("permission_mode") or "auto"
-    args = [*cmd, "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", mode,
-            *(["--session-id", sid] if first else ["--resume", sid])]
-    if conf.get("model"):
-        args += ["--model", conf["model"]]
-    # the rule on effort is in CLAUDE.md as well; here it weighs as much as Claude Code's own
-    args += ["--append-system-prompt", EFFORT]
-    budget = _budget(conf)
-    if budget:
-        args += ["--max-budget-usd", f"{budget:g}"]
-    env = {**os.environ, "TRANSLATIO_PROJECT": project.data["id"]}
+    own = native(session)
+    args = agent.args(cmd, conf, None if first else own, sid, EFFORT)
+    env = {**os.environ, **agent.prepare(project.dir, conf), "TRANSLATIO_PROJECT": project.data["id"]}
     proc = subprocess.Popen(args, cwd=project.dir, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, env=env, encoding="utf-8", errors="replace",
                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -469,48 +403,53 @@ def run(project: Project, stage: str, sid: str | None, message: str, selection: 
     proc.stdin.write(prompt)
     proc.stdin.close()
 
-    result: dict = {}
-    model = ""
+    turn = agents.Turn()
+    remembered = False
+
+    def emit(kind: str, what: str) -> None:
+        if kind == "text":
+            job.emit("assist_text", text=what)
+        else:
+            job.emit("assist_tool", line=what)
+
     for line in proc.stdout:
         try:
             ev = json.loads(line)
         except ValueError:
             continue
-        kind = ev.get("type")
-        if kind == "system" and ev.get("subtype") == "init":
-            model = ev.get("model") or model
-        elif kind == "assistant":
-            for b in (ev.get("message") or {}).get("content") or []:
-                if b.get("type") == "text" and b.get("text", "").strip():
-                    job.emit("assist_text", text=b["text"].strip())
-                elif b.get("type") == "tool_use":
-                    job.emit("assist_tool", line=_tool_line(b.get("name", ""), b.get("input"), project.dir))
-        elif kind == "result":
-            result = ev
+        if not isinstance(ev, dict):
+            continue
+        for kind, what in agent.read(ev, turn, project.dir):
+            emit(kind, what)
+        if turn.session and not remembered and turn.session != own:
+            _touch(project, sid, native=turn.session)     # the agent's own id, for the next turn
+            remembered = True
+    for kind, what in agent.finish(turn):
+        emit(kind, what)
     proc.wait()
     _touch(project, sid)
     if job.cancelled:
         job.check()
-    if proc.returncode and not result:
+    if proc.returncode and not turn.ended:
         detail = "".join(errors).strip()[-600:] or f"exit code {proc.returncode}"
-        raise RuntimeError(f"Claude Code ended without an answer: {detail}")
+        raise RuntimeError(f"{agent.program} ended without an answer: {detail}")
 
-    over = result.get("subtype") == "error_max_budget_usd"
-    out = {"session": sid, "stage": stage, "error": bool(result.get("is_error")) and not over,
-           "answer": result.get("result") or "", "cost_usd": result.get("total_cost_usd")}
-    if over:
-        out["budget_reached"] = budget
+    out = {"session": sid, "agent": agent.id, "stage": stage, "error": bool(turn.error),
+           "error_text": turn.error[:600], "answer": turn.answer, "cost_usd": turn.cost_usd}
+    if turn.limit:
+        out["limit_reached"] = {"agent": agent.id, "usd": agent.budget(conf)} if agent.id == "claude" \
+            else {"agent": agent.id, "turns": conf.get("max_turns")}
     if draft:
         try:
-            got = collect(project, stage, model)
+            got = collect(project, stage, turn.model)
         except ProjectError as e:
             got = None
             out["draft_error"] = str(e)
         if got:
             out.update(got)
             job.emit("assist_proposal", **got)
-    project.log("assist", session=sid, stage=stage, proposal=out.get("proposal"), model=model,
-                cost_usd=out["cost_usd"], budget_reached=over)
+    project.log("assist", session=sid, agent=agent.id, stage=stage, proposal=out.get("proposal"), model=turn.model,
+                cost_usd=turn.cost_usd, tokens=turn.tokens, limit_reached=turn.limit)
     return out
 
 
@@ -518,14 +457,18 @@ def run(project: Project, stage: str, sid: str | None, message: str, selection: 
 
 def terminal(project: Project, sid: str) -> dict:
     """Take the conversation on in a terminal, in the project's folder. The
-    draft is made ready first, so that Claude can go on changing it there."""
+    draft is made ready first, so that the agent can go on changing it there."""
     s = _session(project, sid)
-    cmd = command()
+    agent = agent_of(s)
+    cmd = agent.command()
     if cmd is None:
-        raise ProjectError("Claude Code was not found (settings: Claude's help)")
-    write_guide(project)
+        raise ProjectError(f"{agent.program} was not found (settings: help)")
+    own = native(s)
+    if not own:
+        raise ProjectError(f"{agent.program} has not yet given this conversation an id: send a first message")
+    write_guide(project, agent)
     prepare_draft(project, s["stage"], sid)
-    args = [*cmd, "--resume", sid]
+    args = agent.resume(cmd, own)
     shown = " ".join(f'"{a}"' if " " in a else a for a in args)
     folder = str(project.dir)
     opened = False
@@ -535,7 +478,7 @@ def terminal(project: Project, sid: str) -> dict:
             if wt:
                 subprocess.Popen([wt, "-d", folder, *args])
             else:
-                subprocess.Popen(["cmd", "/c", "start", "Claude", "cmd", "/k", *args], cwd=folder)
+                subprocess.Popen(["cmd", "/c", "start", agent.name, "cmd", "/k", *args], cwd=folder)
             opened = True
         elif sys.platform == "darwin":
             script = f'tell application "Terminal" to do script "cd {folder!r} && {shown}"'
@@ -549,5 +492,5 @@ def terminal(project: Project, sid: str) -> dict:
     except OSError:
         opened = False
     _touch(project, sid, terminal=now())
-    project.log("assist_terminal", session=sid)
+    project.log("assist_terminal", session=sid, agent=agent.id)
     return {"opened": opened, "command": f'cd "{folder}" && {shown}'}

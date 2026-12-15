@@ -16,8 +16,9 @@ FAKE = Path(__file__).parent / "fake_claude.py"
 @pytest.fixture()
 def claude(env, monkeypatch):
     from translatio import assist
+    from translatio import settings
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(env / "claude"))
-    monkeypatch.setattr(assist, "command", lambda: [sys.executable, str(FAKE)])
+    settings.save({"assist": {"claude": {"command": str(FAKE)}}})
     return assist
 
 
@@ -62,7 +63,7 @@ def test_a_turn_offers_claudes_changes_as_a_proposal(client, env, claude):
     # the conversation as shown: the person's words without the situation, Claude's answer, its steps
     msgs = client.get(f"/api/projects/{pid}/assist/sessions/{r['session']}").json()["messages"]
     assert msgs[0] == {"role": "user", "text": "CORRECT the first paragraph", "at": msgs[0]["at"]}
-    assert [m["role"] for m in msgs[1:]] == ["tool", "claude"]
+    assert [m["role"] for m in msgs[1:]] == ["tool", "agent"]
 
     review = client.get(f"/api/projects/{pid}/proposals/{r['proposal']}").json()
     assert review["author"] == "claude" and not review["stale"] and len(review["hunks"]) == 1
@@ -148,9 +149,9 @@ def test_claude_asks_before_large_work_and_stops_at_the_limit(client, env, claud
     assert "ask first" in rule and rule in (settings.root() / pid / "CLAUDE.md").read_text(encoding="utf-8")
     assert call[call.index("--max-budget-usd") + 1] == "5"
     # stopped at the limit: no error, and what was changed so far is offered
-    assert r["budget_reached"] == 5 and not r["error"] and r["proposal"] and r["changes"] == 1
+    assert r["limit_reached"] == {"agent": "claude", "usd": 5} and not r["error"] and r["proposal"] and r["changes"] == 1
 
-    settings.save({"assist": {"max_budget_usd": 0}})
+    settings.save({"assist": {"claude": {"max_budget_usd": 0}}})
     _turn(client, pid, "a question", session=r["session"])
     assert "--max-budget-usd" not in _calls(env, pid)[1]["args"]
 
@@ -169,8 +170,8 @@ def test_a_stage_without_text_has_no_draft(client, env, claude):
 
 
 def test_without_claude_code(client, env, monkeypatch):
-    from translatio import assist
-    monkeypatch.setattr(assist, "command", lambda: None)
+    from translatio import settings
+    settings.save({"assist": {"claude": {"command": str(env / "nowhere" / "claude.exe")}}})
     pid = client.post("/api/projects", files={"file": ("a.md", b"# A\n", "text/markdown")}).json()["id"]
     assert client.get("/api/assist").json()["available"] is False
     assert client.post(f"/api/projects/{pid}/assist", json={"stage": "master", "message": "hi"}).status_code == 400
