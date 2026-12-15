@@ -236,7 +236,7 @@ class Gemini(Agent):
 
     def prepare(self, folder, conf):
         """The limit of model turns, in the folder's own settings for the Gemini
-        CLI, which a headless run reads (it trusts the folder it runs in)."""
+        CLI, which a run in a trusted folder reads."""
         path = folder / ".gemini" / "settings.json"
         try:
             turns = int(conf.get("max_turns") or 0)
@@ -247,7 +247,10 @@ class Gemini(Agent):
             path.write_text(json.dumps({"model": {"maxSessionTurns": turns}}, indent=1), encoding="utf-8")
         elif path.is_file():
             path.unlink()
-        return {}
+        # A headless run in a folder not trusted falls back to asking for every
+        # step, and asks no one. The folder is the project's, made by Translatio
+        # and handed to the agent for this turn: it is trusted for the turn.
+        return {"GEMINI_CLI_TRUST_WORKSPACE": "true"}
 
     def read(self, ev, turn, folder):
         kind = ev.get("type")
