@@ -347,3 +347,27 @@ pre.briefing { white-space: pre-wrap; font: 12px/1.5 var(--mono); background: va
 .stagebar .skipped { opacity: .45; }
 .stagebar .skipped .dot { border-style: dashed; }
 .mini-stages .skipped { background: transparent; border: 1px dashed var(--line); }
+
+/* Claude's help: a panel on the right; the page gives it room */
+:root { --assist-w: min(440px, 34vw); }
+body.assist-on main { margin-right: var(--assist-w); }
+.assist { position: fixed; top: 48px; right: 0; bottom: 0; width: var(--assist-w); display: flex; flex-direction: column;
+          background: var(--panel); border-left: 1px solid var(--line); z-index: 15; }
+.assist header { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.assist .a-sessions { display: flex; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+.assist .a-sessions select { flex: 1; min-width: 0; }
+.assist .a-body { flex: 1; overflow: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.assist .a-msg { padding: 8px 10px; border-radius: var(--radius); white-space: pre-wrap; overflow-wrap: anywhere; }
+.assist .a-user { background: var(--note-bg); align-self: flex-end; max-width: 92%; }
+.assist .a-claude { background: var(--panel-2); }
+.assist .a-msg code { font: 12px var(--mono); background: var(--mark-bg); padding: 0 3px; border-radius: 3px; }
+.assist .a-tool { font: 11px/1.4 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.assist .a-note pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 11px var(--mono); background: var(--panel-2); padding: 6px; }
+.assist .a-back { border-top: 1px solid var(--line); padding: 6px 10px; display: flex; flex-direction: column; gap: 6px; }
+.assist .a-proposal { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.assist .a-proposal button { white-space: nowrap; flex: none; }
+.assist .a-input { border-top: 1px solid var(--line); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.assist .a-input textarea { width: 100%; resize: vertical; }
+.assist .a-input .actions { display: flex; justify-content: flex-end; gap: 6px; }
+.assist-btn { font-size: 12px; padding: 2px 8px; white-space: nowrap; }
+.assist-btn.on { color: var(--accent); border-color: var(--accent); }

@@ -42,6 +42,11 @@ DEFAULTS: dict = {
     # The design production sets a PDF in where its order leaves it to the
     # text: an essay (one chapter at most) and a book (docs/GLOSSARY.md).
     "design": {"essay": "plain", "book": "ornamented"},
+    # Claude's help (assist.py): Claude Code on this machine, under the
+    # person's own login. ``command`` empty is "claude" as found on the PATH;
+    # ``permission_mode`` is Claude Code's own (auto, acceptEdits,
+    # bypassPermissions); ``model`` empty is Claude Code's choice.
+    "assist": {"command": "", "permission_mode": "auto", "model": ""},
 }
 
 _lock = threading.Lock()

@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from translatio import __version__, anchors, archillator, calibre, checks, correction, diffing, glossary, jobs, pages, pipeline, preparation, production, readers, settings, translate
+from translatio import __version__, anchors, archillator, assist, calibre, checks, correction, diffing, glossary, jobs, pages, pipeline, preparation, production, proposals, readers, settings, translate
 from translatio.project import STAGES, VERSIONED, Project, ProjectError
 
 WEB = Path(__file__).parent / "web"
@@ -220,7 +220,7 @@ def put_calibre(pid: str, body: CalibreChoice):
 def get_project(pid: str):
     p = _project(pid)
     return {**p.summary(), "jobs": [j.public() for j in jobs.for_project(pid)],
-            "proposals": correction.open_proposals(p)}
+            "proposals": proposals.open_ones(p)}
 
 
 @app.patch("/api/projects/{pid}")
@@ -460,22 +460,100 @@ def run_correction(pid: str, body: Pages):
 
 @app.get("/api/projects/{pid}/proposals/{prop}")
 def get_proposal(pid: str, prop: str):
-    return correction.review(_project(pid), prop)
+    return proposals.review(_project(pid), prop)
 
 
 class Accept(BaseModel):
-    accept: list[int]
+    accept: list[int] | None = None          # None: all changes
 
 
 @app.post("/api/projects/{pid}/proposals/{prop}/apply")
 def apply_proposal(pid: str, prop: str, body: Accept):
-    return correction.apply(_project(pid), prop, body.accept)
+    return proposals.apply(_project(pid), prop, body.accept)
 
 
 @app.post("/api/projects/{pid}/proposals/{prop}/discard")
 def discard_proposal(pid: str, prop: str):
-    correction.discard(_project(pid), prop)
+    proposals.discard(_project(pid), prop)
     return {"ok": True}
+
+
+# ----- Claude's help ----------------------------------------------------------
+
+def _assist_job(pid: str):
+    return next((j for j in jobs.for_project(f"{pid}/assist") if j.status == "running"), None)
+
+
+@app.get("/api/assist")
+def assist_info():
+    return assist.available()
+
+
+@app.get("/api/projects/{pid}/assist")
+def assist_state(pid: str, stage: str):
+    """The stage's conversations, newest first, the draft's state, Claude's
+    open proposals and a turn still running."""
+    p = _project(pid)
+    if stage not in STAGES:
+        raise HTTPException(404, "unknown stage")
+    job = _assist_job(pid)
+    return {**assist.available(),
+            "sessions": sorted(assist.sessions(p, stage), key=lambda s: s["updated"], reverse=True),
+            "draft": assist.draft_state(p, stage),
+            "proposals": [x for x in proposals.open_ones(p, stage) if x.get("author") == assist.AUTHOR]
+                         if stage in VERSIONED else [],
+            "job": {**job.public(), "log": job.events} if job else None}
+
+
+@app.get("/api/projects/{pid}/assist/sessions/{sid}")
+def assist_session(pid: str, sid: str):
+    p = _project(pid)
+    s = next((x for x in assist.sessions(p) if x["id"] == sid), None)
+    if s is None:
+        raise HTTPException(404, "no such conversation")
+    return {**s, "messages": assist.messages(sid, p.dir)}
+
+
+class AssistTurn(BaseModel):
+    stage: str
+    message: str
+    session: str | None = None
+    selection: dict | None = None
+
+
+@app.post("/api/projects/{pid}/assist")
+def assist_turn(pid: str, body: AssistTurn):
+    p = _project(pid)
+    if body.stage not in STAGES:
+        raise HTTPException(400, "unknown stage")
+    if not body.message.strip():
+        raise HTTPException(400, "no message")
+    if assist.command() is None:
+        raise HTTPException(400, "Claude Code was not found")
+    try:
+        job = jobs.start("assist", f"{pid}/assist",
+                         lambda j: assist.run(p, body.stage, body.session, body.message, body.selection, j))
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+    return job.public()
+
+
+@app.post("/api/projects/{pid}/assist/sessions/{sid}/terminal")
+def assist_terminal(pid: str, sid: str):
+    return assist.terminal(_project(pid), sid)
+
+
+class AssistCollect(BaseModel):
+    stage: str
+
+
+@app.post("/api/projects/{pid}/assist/collect")
+def assist_collect(pid: str, body: AssistCollect):
+    """The draft changed in a terminal, offered as a proposal."""
+    p = _project(pid)
+    if _assist_job(pid):
+        raise HTTPException(409, "Claude is still at work")
+    return assist.collect(p, _versioned(body.stage)) or {"proposal": None, "changes": 0}
 
 
 # ----- stage 3: the preparation, the source text ----------------------------
