@@ -253,7 +253,7 @@ def scan(project: Project, job: Job) -> dict:
         job.emit("chunk", n=i, of=len(chunks))
         try:
             reply = models.complete(task["provider"], conf, task["model"], system,
-                                    [{"text": chunk}], json_out=True)
+                                    [{"text": chunk}], json_out=True, thinking="low")
             tin, tout = tin + reply.tokens_in, tout + reply.tokens_out
             out = _parse(reply.text)
         except models.QuotaError as e:
@@ -357,7 +357,8 @@ def group_names(plan: dict, tgt: str, task: dict, conf: dict) -> tuple[int, int]
     listing = [{"id": n["id"], "variants": n["variants"], "form": n["form"], "kind": n.get("kind", ""),
                 **({"fixed": True} if n.get("edited") else {})} for n in names]
     reply = models.complete(task["provider"], conf, task["model"], GROUP.format(tgt=tgt),
-                            [{"text": json.dumps(listing, ensure_ascii=False)}], json_out=True)
+                            [{"text": json.dumps(listing, ensure_ascii=False)}], json_out=True,
+                            thinking="low")
     groups = _parse(reply.text).get("groups")
     if not isinstance(groups, list):
         raise ValueError("no groups in the answer")

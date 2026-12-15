@@ -137,7 +137,7 @@ def run(project: Project, labels: list[str], job: Job) -> dict:
         job.emit("page", page=lab, n=i, of=len(labels))
         try:
             reply = models.complete(task["provider"], conf, task["model"], SYSTEM,
-                                    [{"png": png}, {"text": user}], json_out=True)
+                                    [{"png": png}, {"text": user}], json_out=True, thinking="low")
             tin, tout = tin + reply.tokens_in, tout + reply.tokens_out
             out = _parse(reply.text)
         except (models.ModelError, json.JSONDecodeError, ValueError) as e:
