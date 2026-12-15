@@ -1,19 +1,17 @@
 """Page correction: a model reads the page image and corrects the master's
-section of that page. The result is a proposal; the person accepts or refuses
-each change. A guard throws out any page whose marks (page marks, note
-references, note definitions) the model lost, doubled or reordered.
+section of that page. The result is a proposal (``proposals``); the person
+accepts or refuses each change. A guard throws out any page whose marks (page
+marks, note references, note definitions) the model lost, doubled or reordered.
 """
 
 from __future__ import annotations
 
 import json
 import re
-import uuid
-from pathlib import Path
 
-from translatio import anchors, diffing, models, pages, settings
+from translatio import anchors, diffing, models, pages, proposals, settings
 from translatio.jobs import Job
-from translatio.project import Project, ProjectError, now, sha
+from translatio.project import Project, ProjectError, sha
 
 NOTE_REF = re.compile(r"\[\^(\d+)\](?!:)")
 NOTE_DEF_LINE = re.compile(r"^\[\^(\d+)\]:[^\n]*$", re.M)
@@ -41,12 +39,6 @@ Answer with JSON only:
 {"text": "<the corrected section>", "notes": {"<number>": "<corrected note text>"},
  "questions": [{"quote": "<exact words from your corrected text>", "question": "<short question>"}]}
 """
-
-
-def _proposals_dir(project: Project) -> Path:
-    d = project.dir / "master" / "proposals"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
 
 
 def page_labels(text: str) -> list[str]:
@@ -169,78 +161,10 @@ def run(project: Project, labels: list[str], job: Job) -> dict:
         done.append(lab)
         job.emit("page_done", page=lab)
 
-    pid = uuid.uuid4().hex[:10]
-    proposal = {"id": pid, "created": now(), "base_sha": base_sha, "pages": done,
-                "failures": failures, "questions": questions, "text": new,
-                "provider": task["provider"], "model": task["model"],
-                "tokens_in": tin, "tokens_out": tout, "status": "open"}
-    (_proposals_dir(project) / f"{pid}.json").write_text(
-        json.dumps(proposal, indent=1, ensure_ascii=False), encoding="utf-8")
-    project.log("proposal", id=pid, pages=done, failures=len(failures), tokens_in=tin, tokens_out=tout)
-    return {"proposal": pid, "pages": done, "failures": failures,
+    prop = proposals.save(project, "master", base_sha, new, author="model", label="page correction",
+                          questions=questions, pages=done, failures=failures,
+                          provider=task["provider"], model=task["model"], tokens_in=tin, tokens_out=tout)
+    project.log("correction", proposal=prop["id"], pages=done, failures=len(failures),
+                tokens_in=tin, tokens_out=tout)
+    return {"proposal": prop["id"], "pages": done, "failures": failures,
             "changes": len(diffing.diff(base, new))}
-
-
-def load(project: Project, pid: str) -> dict:
-    p = _proposals_dir(project) / f"{pid}.json"
-    if not p.exists():
-        raise ProjectError(f"no proposal {pid}")
-    return json.loads(p.read_text(encoding="utf-8"))
-
-
-def review(project: Project, pid: str) -> dict:
-    prop = load(project, pid)
-    base = project.working_text("master")
-    stale = sha(base) != prop["base_sha"]
-    hunks = [] if stale else diffing.diff(base, prop["text"])
-    return {**{k: v for k, v in prop.items() if k != "text"}, "stale": stale, "hunks": hunks}
-
-
-def apply(project: Project, pid: str, accept: list[int]) -> dict:
-    with project.lock:
-        prop = load(project, pid)
-        if prop["status"] != "open":
-            raise ProjectError("this proposal is already settled")
-        project.commit_working("master", label="before page correction")
-        base = project.working_text("master")
-        if sha(base) != prop["base_sha"]:
-            raise ProjectError("the master changed since the proposal was made; run the correction again")
-        hunks = diffing.diff(base, prop["text"])
-        new = diffing.apply(base, hunks, set(accept))
-        n = None
-        if accept:
-            n = project.add_version("master", new, author="model",
-                                    label=f"page correction, {len(accept)} of {len(hunks)} changes",
-                                    model=prop["model"], provider=prop["provider"],
-                                    tokens_in=prop["tokens_in"], tokens_out=prop["tokens_out"],
-                                    pages=prop["pages"])
-        for q in prop["questions"]:
-            anchor = None
-            if q["quote"]:
-                i = new.find(q["quote"])
-                if i >= 0:
-                    anchor = anchors.make(new, i, i + len(q["quote"]))
-            project.add_note("master", "question", q["question"],
-                             anchor or {"page": q["page"], "quote": "", "occ": 0}, author=prop["model"])
-        prop["status"] = "applied"
-        prop["accepted"] = sorted(accept)
-        _proposals_dir(project).joinpath(f"{pid}.json").write_text(
-            json.dumps(prop, indent=1, ensure_ascii=False), encoding="utf-8")
-        return {"version": n, "accepted": len(accept), "of": len(hunks)}
-
-
-def discard(project: Project, pid: str) -> None:
-    prop = load(project, pid)
-    prop["status"] = "discarded"
-    _proposals_dir(project).joinpath(f"{pid}.json").write_text(
-        json.dumps(prop, indent=1, ensure_ascii=False), encoding="utf-8")
-
-
-def open_proposals(project: Project) -> list[dict]:
-    d = project.dir / "master" / "proposals"
-    out = []
-    for p in sorted(d.glob("*.json")) if d.exists() else []:
-        prop = json.loads(p.read_text(encoding="utf-8"))
-        if prop["status"] == "open":
-            out.append({k: v for k, v in prop.items() if k != "text"})
-    return out

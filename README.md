@@ -90,6 +90,27 @@ with `--close` the stage is closed and the next on the project's way opens. A tr
 handed in names the tool and models it was made with, as the colophon is to name them;
 without them the colophon says it is a translation and claims no tool.
 
+### Claude's help
+
+Where a text resists (a passage the OCR garbled, notes out of order, a chapter to make ready
+for translation by an API, a paragraph no model gets right), **✦ Claude** in the top bar of
+every stage opens a conversation with [Claude Code](https://claude.com/claude-code) beside the
+editor. It runs on your machine, in the project's folder, under your own Claude login: no API
+key of Translatio's is involved. The selection in the editor can go along with your words, and
+Claude is told the project, the stage, the open findings and notes. It reads what it needs
+itself: the pages of the original, the versions, the decisions of stage 3.
+
+Claude changes the stage's text in a draft, never the text itself. When it is done, what it
+changed comes back as a proposal: all changes are selected, and you take them all or untick
+the ones you do not want; what you take becomes a new version. A second turn of the
+conversation goes on from the proposal not yet settled.
+
+A conversation can be taken on in a terminal (**Terminal** in the panel opens one with
+`claude --resume` in the project's folder) and back again: the panel shows what was said
+there, and **Fetch changes** turns what Claude changed in the draft into a proposal. The
+settings set how freely Claude Code may act (its own permission modes) and which model it
+uses.
+
 Two notes stand beside the text. The **colophon note** of an order goes into the colophon of
 every file it makes, behind the citation of the original: a remark on this edition, such as an
 older translation it gives for some passages, with its translator and title. The **work note**
@@ -118,6 +139,8 @@ in the settings.
 Your API keys stay in a settings file in your user folder, never in a project. When you
 run a page correction, the page image and its text go to the provider you chose. With a
 local model nothing leaves your machine.
+Claude's help runs Claude Code under your own Claude login: what Claude reads in the
+project's folder goes to Anthropic, as in any session of Claude Code.
 
 ## Development
 

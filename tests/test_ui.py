@@ -636,3 +636,49 @@ def test_work_note_and_colophon_note(server, client, env, engine):
             page.screenshot(path=f"{shots}/projects.png")
         browser.close()
         assert errors == []
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_claudes_help_beside_the_editor(server, client, env, engine, monkeypatch):
+    import sys
+    from pathlib import Path
+    from translatio import assist
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(env / "claude"))
+    monkeypatch.setattr(assist, "command", lambda: [sys.executable, str(Path(__file__).parent / "fake_claude.py")])
+    pid = client.post("/api/projects", files={"file": ("a.md", b"# A\n\nText.\n\nMore text.\n", "text/markdown")}).json()["id"]
+    wait(client, client.post(f"/api/projects/{pid}/scriptor").json()["id"])
+
+    with pw_api.sync_playwright() as pw:
+        try:
+            browser = getattr(pw, engine).launch()
+        except Exception as e:
+            pytest.skip(f"{engine} not available: {e}")
+        page = browser.new_page(viewport={"width": 1400, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("localStorage.setItem('translatio.lang','en')")
+        page.goto(f"{server}/#/p/{pid}/master")
+        page.wait_for_selector(".cm-content")
+        page.evaluate("""() => {
+            const v = document.querySelector('.editor-wrap').cmEditorView;
+            const i = v.state.doc.toString().indexOf('Text.');
+            v.dispatch({selection: {anchor: i, head: i + 5}});
+        }""")
+        page.locator("#assist-btn").click()
+        page.wait_for_selector(".assist textarea")
+        assert "5 characters" in page.locator(".assist .a-input").inner_text()
+        page.locator(".assist textarea").fill("CORRECT this")
+        page.locator(".assist").get_by_role("button", name="Send", exact=True).click()
+        page.wait_for_selector(".assist .a-proposal", timeout=30000)
+        assert "Done" in page.locator(".assist .a-claude").last.inner_text()
+        page.locator(".assist").get_by_role("button", name="Review…", exact=True).click()
+        page.wait_for_selector(".modal .hunk")
+        assert page.locator(".modal .hunk").count() == 1
+        page.locator(".modal").get_by_role("button", name="Accept all", exact=True).click()
+        page.wait_for_function("() => document.querySelector('.cm-content').innerText.includes('Text, corrected.')")
+        page.wait_for_function("() => !document.querySelector('.assist .a-proposal')")
+        # the panel stays open on the next stage, with its own conversations
+        page.goto(f"{server}/#/p/{pid}/preparation")
+        page.wait_for_function("() => document.querySelector('.assist header').innerText.includes('Preparation')")
+        browser.close()
+        assert errors == []

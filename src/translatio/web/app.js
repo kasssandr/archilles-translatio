@@ -3,6 +3,7 @@ import { api } from "./api.js";
 import { t, finding, setLang, getLang } from "./i18n.js";
 import { h, toast, fail, modal, follow, fmt } from "./ui.js";
 import { createEditor } from "./editor.js";
+import { assistFollow, assistChanged, assistInfo, setAssistHooks, toggleAssist } from "./assist.js";
 
 const STAGES = ["intake", "master", "preparation", "translation", "production"];
 const PROVIDER_NAMES = { gemini: "Gemini", anthropic: "Anthropic", openai: "OpenAI-compatible", deepl: "DeepL" };
@@ -38,9 +39,14 @@ function setTop(project, stage) {
   const crumb = document.getElementById("crumb"), bar = document.getElementById("stagebar");
   crumb.textContent = project ? project.title : "";
   bar.innerHTML = "";
-  const noteBtn = document.getElementById("note-btn");
-  noteBtn.hidden = !project;
+  const noteBtn = document.getElementById("note-btn"), assistBtn = document.getElementById("assist-btn");
+  noteBtn.hidden = !project; assistBtn.hidden = !project;
+  assistFollow(project, stage);
   if (!project) return;
+  assistBtn.textContent = t("assist_button");
+  assistBtn.title = t("assist_button_title");
+  assistBtn.onclick = () => { toggleAssist(project, stage); assistBtn.classList.toggle("on", !document.getElementById("assist").hidden); };
+  assistBtn.classList.toggle("on", !document.getElementById("assist").hidden);
   noteBtn.textContent = "✎ " + t("work_note");
   noteBtn.classList.toggle("filled", !!project.work_note);
   noteBtn.title = project.work_note || t("work_note_hint");
@@ -83,6 +89,7 @@ function shownStatus(p, s) {
 async function route() {
   if (cleanup) { try { await cleanup(); } catch (e) { console.error(e); } cleanup = null; }
   document.getElementById("drawer").hidden = true;
+  setAssistHooks({ reload: route });       // a view with a text sets its own
   frame();
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   main.innerHTML = "";
@@ -930,22 +937,27 @@ async function reviewView(p, stage) {
       const failed = pr.failures.length ? t("proposal_failed", { n: pr.failures.length }) : "";
       const settle = async (ids) => {
         try {
+          await flush();
           const r = await api.post(`/api/projects/${pid}/proposals/${propId}/apply`, { accept: ids });
           close(); await reload();
           toast(r.version ? t("applied", { n: r.accepted, of: r.of, v: r.version }) : t("nothing_to_hold"));
           if (pr.questions.length) showTab("notes");
+          assistChanged();
         } catch (e) { fail(e); }
       };
+      const byClaude = pr.author === "claude";
       return h("div", {},
-        h("h2", {}, t("proposal_title")),
-        pr.stale ? h("p", { class: "muted" }, t("stale")) : h("p", { class: "muted" }, t("proposal_info", { n: pr.hunks.length, pages: pr.pages.length, failed })),
+        h("h2", {}, t(byClaude ? "proposal_claude" : "proposal_title")),
+        pr.stale ? h("p", { class: "muted" }, t(byClaude ? "stale_any" : "stale"))
+          : h("p", { class: "muted" }, byClaude ? t(pr.hunks.length === 1 ? "proposal_claude_info_1" : "proposal_claude_info", { n: pr.hunks.length }) : t("proposal_info", { n: pr.hunks.length, pages: pr.pages.length, failed })),
         pr.failures.length ? h("ul", { class: "small muted" }, pr.failures.map((f) => h("li", {}, `${t("page_short", { page: f.page })}: ${f.reason}`))) : null,
         h("div", { class: "actions" }, h("button", { class: "ghost", onclick: () => checks.forEach((c) => (c.checked = true)) }, t("select_all")),
           h("button", { class: "ghost", onclick: () => checks.forEach((c) => (c.checked = false)) }, t("select_none"))),
         list.childNodes.length ? list : h("p", { class: "empty" }, t("no_changes")),
         h("div", { class: "actions" },
           h("button", { class: "primary", disabled: pr.stale, onclick: () => settle([...checks].filter(([, c]) => c.checked).map(([id]) => id)) }, t("accept_selected")),
-          h("button", { onclick: async () => { await api.post(`/api/projects/${pid}/proposals/${propId}/discard`).catch(fail); close(); } }, t("discard")),
+          h("button", { disabled: pr.stale || !pr.hunks.length, onclick: () => settle(null) }, t("accept_all")),
+          h("button", { onclick: async () => { await api.post(`/api/projects/${pid}/proposals/${propId}/discard`).catch(fail); close(); assistChanged(); } }, t("discard")),
           h("button", { class: "ghost", onclick: close }, t("close"))));
     });
   }
@@ -1373,8 +1385,8 @@ async function reviewView(p, stage) {
       }
     } else {
       api.get(`/api/projects/${pid}`).then((pp) => {
-        for (const pr of pp.proposals) sideBody.prepend(h("div", { class: "item question", onclick: () => proposalView(pr.id) },
-          h("div", { class: "where" }, pr.created.slice(0, 16).replace("T", " ")), `${t("open_proposal")} · ${pr.model}`));
+        for (const pr of pp.proposals.filter((x) => (x.stage || "master") === stage)) sideBody.prepend(h("div", { class: "item question", onclick: () => proposalView(pr.id) },
+          h("div", { class: "where" }, pr.created.slice(0, 16).replace("T", " ")), `${t("open_proposal")} · ${pr.author === "claude" ? "Claude" : pr.model}`));
       }).catch(() => {});
       for (const v of versions.slice().reverse()) sideBody.append(h("div", { class: "item" },
         h("div", { class: "where" }, `${v.created.slice(0, 16).replace("T", " ")} · ${t("v_" + v.author)}${v.model ? ` · ${v.model}` : ""}`),
@@ -1389,6 +1401,20 @@ async function reviewView(p, stage) {
   }
   renderTab();
   if (p.stages[stage].status === "todo") api.post(`/api/projects/${pid}/stages/${stage}/open`).catch(() => {});
+
+  // Claude's help reaches the editor: its text saved first, the selection
+  // sent along, the text reloaded after a turn, a proposal shown here
+  setAssistHooks({
+    flush, reload,
+    selection: () => {
+      const { from, to } = ed.selection();
+      if (to <= from) return null;
+      const text = ed.text();
+      return { from, to, quote: text.slice(from, to), page: pageLabelAt(text, from) };
+    },
+    openProposal: (id) => proposalView(id),
+  });
+  assistChanged();
 
   cleanup = async () => {
     window.removeEventListener("focus", onFocus); io.disconnect(); ro.disconnect(); edRo.disconnect();
@@ -1549,6 +1575,12 @@ async function settingsView() {
     taskInputs[tk] = { prov, model };
     return [h("label", {}, t("task_" + tk)), h("div", { style: "display:flex;gap:8px" }, prov, model)];
   });
+  const ai = await assistInfo().catch(() => ({}));
+  const sa = s.assist || {};
+  const assistCmd = h("input", { value: sa.command || "", placeholder: ai.command || "claude", style: "width:100%" });
+  const assistMode = h("select", {}, ["auto", "acceptEdits", "bypassPermissions"].map((v) =>
+    h("option", { value: v, selected: (sa.permission_mode || "auto") === v }, t("assist_mode_" + v))));
+  const assistModel = h("input", { value: sa.model || "", placeholder: t("assist_model_hint") });
   const prices = h("textarea", { rows: 4, style: "width:100%;font-family:var(--mono)", placeholder: "gemini-3.8-flash 0.30 2.50" },
     Object.entries(s.prices || {}).map(([m, [i, o]]) => `${m} ${i} ${o}`).join("\n"));
   main.append(h("div", { class: "page" }, h("h1", {}, t("settings")),
@@ -1561,6 +1593,12 @@ async function settingsView() {
     h("h2", {}, t("s_interface")), h("div", { class: "card form" }, h("label", {}, t("s_theme")), theme),
     h("h2", {}, t("s_providers")), h("div", { class: "card form" }, provRows),
     h("h2", {}, t("s_tasks")), h("div", { class: "card form" }, taskRows),
+    h("h2", {}, t("s_assist")), h("div", { class: "card form" },
+      h("label", {}, t("assist_command")), h("div", {}, assistCmd,
+        h("div", { class: "small muted" }, ai.available ? t("assist_found", { cmd: ai.command }) : t("assist_none"))),
+      h("label", {}, t("assist_mode")), assistMode,
+      h("label", {}, t("assist_model")), assistModel,
+      h("div", { class: "small muted", style: "grid-column: 1 / -1" }, t("s_assist_hint"))),
     h("h2", {}, t("s_prices")), h("div", { class: "card" }, prices, h("div", { class: "small muted" }, t("prices_hint"))),
     h("h2", {}, t("s_glossaries")), await glossaryCard(),
     h("div", { class: "actions" }, h("button", { class: "primary", onclick: async () => {
@@ -1572,7 +1610,8 @@ async function settingsView() {
       for (const line of prices.value.split("\n")) { const [m, i, o] = line.trim().split(/\s+/); if (m && !isNaN(+i) && !isNaN(+o)) pr[m] = [+i, +o]; }
       try {
         await api.put("/api/settings", { root: root.value.trim(), output_dir: outDir.value.trim(), calibre_library: calibreLib.value.trim(), providers, tasks, prices: pr,
-          design: { essay: designEssay.value, book: designBook.value } });
+          design: { essay: designEssay.value, book: designBook.value },
+          assist: { command: assistCmd.value.trim(), permission_mode: assistMode.value, model: assistModel.value.trim() } });
         applyTheme(theme.value);
         toast(t("saved")); route();
       } catch (e) { fail(e); }
