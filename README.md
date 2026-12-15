@@ -48,6 +48,12 @@ will do). DeepL gets the names decided in stage 3 as its glossary and the neighb
 paragraphs as context, and it carries the note references and page marks back itself. A
 translation made elsewhere can be pasted in; Translatio then puts the marks back.
 
+A list of works cited and an index are not translated. Where Scriptor marks them as regions
+(`[region: bibliography]`, `[region: index]`, each running to the next region mark), their
+paragraphs are not sent to the model and stand in the translation, and in the parallel edition,
+as printed. The note definitions at the end of the text are translated all the same. A region
+Scriptor did not see can be marked by hand in stage 3.
+
 Names and terms you decide in stage 3 can go into a **glossary** that outlives the project:
 when you close the stage, Translatio offers what is new or changed, and a later project that
 uses the glossary starts with those forms already set; the model then looks only for what is

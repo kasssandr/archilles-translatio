@@ -90,6 +90,34 @@ def _todo(par: str) -> bool:
     return not MARKER_ONLY.match(par)
 
 
+# Regions of the Scriptor format that stay in the original: a list of works
+# cited or an index is not translated; in the edition, and beside the
+# translation, it stands as printed. A region opens at its mark and runs to
+# the next one. Note definitions are not part of a region.
+ORIGINAL_REGIONS = ("bibliography", "index")
+REGION = re.compile(r"\[region: ([^\]\n]+)\]")
+
+
+def _keep_regions(segs: list[dict]) -> int:
+    """Paragraphs not yet translated in a region that stays in the original
+    take their source as it is; how many there are."""
+    region, n = "main", 0
+    for x in segs:
+        marks = REGION.findall(x["src"])
+        if marks:
+            region = marks[-1].strip()
+        # note definitions stand at the end of the text, after the index, yet
+        # belong where they are referred to: they are translated
+        if region in ORIGINAL_REGIONS and _todo(x["src"]) and not NOTE_DEF.match(x["src"]):
+            n += 1
+            # what is still open, and what an earlier run kept as it was
+            if x["status"] in ("todo", "failed") or x.get("out") == x["src"]:
+                x.update(out=x["src"], status="kept", issues=[], region=region)
+                x.pop("carried", None)
+                x.pop("error", None)
+    return n
+
+
 # ----- the run's state --------------------------------------------------------
 
 def _run_path(project: Project):
@@ -135,6 +163,7 @@ def _new_run(project: Project, prev: dict | None = None) -> dict:
                          "carried": True})
         else:
             segs.append({"src": p, "out": None, "status": "todo", "issues": []})
+    _keep_regions(segs)
     return {"preparation": n, "preparation_sha": sha(text), "front": front, "started": now(),
             "briefing": preparation.briefing(project), "model": None, "segments": segs}
 
@@ -144,6 +173,7 @@ def current_run(project: Project) -> dict:
     otherwise a new one that carries over what did not change."""
     run_ = load_run(project)
     if run_ and run_["preparation_sha"] == sha(_source_text(project)[0]):
+        _keep_regions(run_["segments"])     # a run begun before this rule
         return run_
     return _new_run(project, run_)
 
@@ -178,7 +208,8 @@ def estimate(project: Project) -> dict:
     tout = round(models.estimate_tokens("".join(todo)) * 1.2)
     price = s["prices"].get(task["model"])
     cost = round((tin * price[0] + tout * price[1]) / 1e6, 4) if price else None
-    return {"paragraphs": len(todo), "batches": batches, "tokens_in": tin, "tokens_out": tout,
+    original = sum(bool(x.get("region")) for x in run["segments"])
+    return {"paragraphs": len(todo), "original": original, "batches": batches, "tokens_in": tin, "tokens_out": tout,
             "cost_usd": cost, "provider": task["provider"], "model": task["model"],
             "target": project.data.get("target_lang")}
 
@@ -355,7 +386,7 @@ def run(project: Project, job: Job) -> dict:
     target = project.target_lang
     tin = tout = 0
     stopped = reason = None
-    paragraphs = [i for i, x in enumerate(segs) if _todo(x["src"])]
+    paragraphs = [i for i, x in enumerate(segs) if _todo(x["src"]) and not x.get("region")]
     left_open: set[int] = set()            # failed in this run
 
     def progress() -> None:
@@ -459,16 +490,19 @@ def findings(project: Project, text: str) -> list[dict]:
     names = _decided_names(project)
     # Only paragraphs of text are paired: a line of nothing but marks -- a page
     # mark set by hand, a region -- may stand on either side alone.
-    srcs = [x["src"] for x in run_["segments"] if _todo(x["src"])]
+    segs = [x for x in run_["segments"] if _todo(x["src"])]
     _, pars = split(text)
     pars = [p for p in pars if _todo(p)]
-    if len(pars) != len(srcs):
+    if len(pars) != len(segs):
         return [{"id": "tr-count", "level": "hint", "code": "tr_count", "start": 0, "end": 1,
-                 "params": {"source": str(len(srcs)), "now": str(len(pars))}}]
+                 "params": {"source": str(len(segs)), "now": str(len(pars))}}]
     out, pos = [], len(FRONT.match(text).group(0)) if FRONT.match(text) else 0
-    for src, par in zip(srcs, pars):
+    for x, par in zip(segs, pars):
+        src = x["src"]
         at = text.find(par, pos)
         pos = at + len(par) if at >= 0 else pos
+        if x.get("region"):         # stays in the original: nothing to hold against it
+            continue
         for it in issues(src, par) + content_issues(src, par, project.target_lang):
             out.append({"id": sha(f"{it['code']}|{par[:60]}")[:10], "level": "error", "code": it["code"],
                         "start": max(at, 0), "end": max(at, 0) + len(par), "params": it["params"]})
@@ -530,7 +564,8 @@ def paragraphs(project: Project) -> dict:
     outdated = run_["preparation_sha"] != sha(_source_text(project)[0])
     return {"outdated": outdated,
             "paragraphs": [{"src": x["src"], "plain": plain(x["src"]), "status": x["status"],
-                            "marks_only": x["status"] == "kept"} for x in run_["segments"]]}
+                            "marks_only": not _todo(x["src"]), "original": bool(x.get("region"))}
+                           for x in run_["segments"]]}
 
 
 def _segment(project: Project, i: int) -> tuple[dict, dict]:

@@ -420,6 +420,43 @@ def test_paste_puts_the_marks_back(client, env, monkeypatch):
     assert r["text"] == "[^1]: Zum Hafen siehe Smith." and r["issues"] == []
 
 
+def test_bibliography_and_index_stay_in_the_original(client, env, monkeypatch):
+    from translatio import models, translate
+    pid = _new_project(client, env)
+    wait(client, client.post(f"/api/projects/{pid}/scriptor").json()["id"])
+    client.post(f"/api/projects/{pid}/stages/master/close", json={"next": "preparation"})
+    client.post(f"/api/projects/{pid}/preparation/prepare")
+    t = client.get(f"/api/projects/{pid}/text/preparation").json()
+    front = t["text"][:t["text"].index("---\n", 4) + 4]
+    body = ("\n[p. 11]\n\n# The temple\n\nThe old temple stood by the harbour.[^1]\n\n"
+            "[region: bibliography]\n\n# Works cited\n\nSmith, J., The Harbour (London 1990).\n\n"
+            "[region: index]\n\n# Index\n\nharbour, 11\n\n[^1]: On the harbour see Smith.\n")
+    client.put(f"/api/projects/{pid}/text/preparation", json={"text": front + body, "sha": t["sha"]})
+    client.post(f"/api/projects/{pid}/stages/preparation/close", json={"next": "translation"})
+    est = client.post(f"/api/projects/{pid}/translation/estimate").json()
+    assert est["paragraphs"] == 3 and est["original"] == 4
+    sent = []
+
+    def fake(provider, conf, model, system, parts, **kw):
+        batch = translate.SPLIT.split(parts[-1]["text"])
+        sent.extend(batch)
+        out = [p.replace(": ", ": DE ", 1) if p.startswith("[^") else "DE " + p for p in batch]
+        return models.Reply("\n\n===PARAGRAPH_BREAK===\n\n".join(out), 10, 10)
+
+    monkeypatch.setattr(models, "complete", fake)
+    done = wait(client, client.post(f"/api/projects/{pid}/translation/run").json()["id"])
+    assert done["result"]["left"] == 0 and done["result"]["version"]
+    # the note at the end, after the index, is translated all the same
+    assert sent == ["# The temple", "The old temple stood by the harbour.[^1]", "[^1]: On the harbour see Smith."]
+    text = client.get(f"/api/projects/{pid}/text/translation").json()
+    assert "# Works cited\n\nSmith, J., The Harbour (London 1990).\n\n[region: index]\n\n# Index\n\nharbour, 11" in text["text"]
+    assert "[^1]: DE On the harbour" in text["text"]
+    assert not [f for f in text["findings"] if f["level"] == "error"]
+    view = client.get(f"/api/projects/{pid}/translation/paragraphs").json()["paragraphs"]
+    assert [x["src"] for x in view if x["original"]] == ["# Works cited", "Smith, J., The Harbour (London 1990).",
+                                                         "# Index", "harbour, 11"]
+
+
 def test_a_changed_source_text_translates_only_what_changed(client, env, monkeypatch):
     from translatio import models, translate
     pid = _translated(client, env, monkeypatch)
