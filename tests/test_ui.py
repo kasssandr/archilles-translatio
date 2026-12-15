@@ -707,7 +707,7 @@ def test_the_agent_for_new_conversations_is_chosen_in_the_settings(server, clien
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.add_init_script("localStorage.setItem('translatio.lang','en')")
         page.goto(f"{server}/#/settings")
-        sel = page.locator("select").filter(has_text="Gemini CLI")
+        sel = page.locator("select:has(option[value='codex'])")
         sel.select_option("gemini")
         assert page.get_by_text("Limit per turn (model turns)").is_visible()
         assert not page.get_by_text("Limit per turn ($)").is_visible()
