@@ -50,7 +50,7 @@ DEFAULTS: dict = {
     "assist": {
         "agent": "claude",
         "claude": {"command": "", "mode": "auto", "model": "", "max_budget_usd": 5},
-        "gemini": {"command": "", "mode": "auto_edit", "model": "", "max_turns": 60},
+        "gemini": {"command": "", "mode": "auto_edit", "model": "", "max_turns": 60, "auth": "key"},
         "codex": {"command": "", "mode": "workspace-write", "model": ""},
     },
 }

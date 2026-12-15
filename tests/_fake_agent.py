@@ -2,6 +2,7 @@
 changed when asked to (CORRECT, MORE), a failure on FAIL."""
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -12,7 +13,8 @@ def start() -> tuple[list[str], str, Path]:
     folder = Path.cwd()
     (folder / "assist").mkdir(exist_ok=True)
     with (folder / "assist" / "fake_calls.jsonl").open("a", encoding="utf-8") as f:
-        f.write(json.dumps({"args": args, "prompt": prompt}) + "\n")
+        env = {k: v for k, v in os.environ.items() if k.startswith(("GEMINI_", "CODEX_", "CLAUDE_"))}
+        f.write(json.dumps({"args": args, "prompt": prompt, "env": env}) + "\n")
     return args, prompt, folder
 
 

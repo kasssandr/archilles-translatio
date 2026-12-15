@@ -15,21 +15,35 @@ args, prompt, folder = start()
 sid = args[args.index("--resume") + 1] if "--resume" in args else str(uuid.uuid4())
 chats = Path(os.environ["GEMINI_CLI_HOME"]) / ".gemini" / "tmp" / folder.name / "chats"
 chats.mkdir(parents=True, exist_ok=True)
-record = chats / f"session-2026-12-15T10-00-{sid[:8]}.json"
-data = json.loads(record.read_text(encoding="utf-8")) if record.is_file() else \
-    {"sessionId": sid, "startTime": "2026-12-15T10:00:00Z", "messages": []}
-data["messages"].append({"id": "u", "timestamp": "2026-12-15T10:00:01Z", "type": "user", "content": [{"text": prompt}]})
+record = chats / f"session-2026-12-15T10-00-{sid[:8]}.jsonl"   # as the CLI 0.74 keeps it: a line per change
+lines = [] if record.is_file() else [
+    {"sessionId": sid, "startTime": "2026-12-15T10:00:00Z", "kind": "main"},
+    {"id": "ctx", "timestamp": "2026-12-15T10:00:00Z", "type": "user",
+     "content": [{"text": "<session_context>\nThis is the Gemini CLI."}]}]
+lines += [{"id": f"u{len(prompt)}", "timestamp": "2026-12-15T10:00:01Z", "type": "user", "content": [{"text": prompt}]},
+          {"$set": {"lastUpdated": "2026-12-15T10:00:01Z"}}]
+
+
+def keep(*more):
+    with record.open("a", encoding="utf-8") as f:
+        for x in [*lines, *more]:
+            f.write(json.dumps(x) + "\n")
+
+
 emit({"type": "init", "session_id": sid, "model": "gemini-fake"},
      {"type": "message", "role": "user", "content": prompt})
 if "FAIL" in prompt:
     emit({"type": "result", "status": "error", "error": {"type": "unknown", "message": "API Error: no quota"}})
-    record.write_text(json.dumps(data), encoding="utf-8")
+    keep()
     sys.exit(1)
 changed = edit(prompt, folder)
 answer = f"Done: {', '.join(changed) or 'nothing changed'}."
-data["messages"].append({"id": "g", "timestamp": "2026-12-15T10:00:05Z", "type": "gemini", "content": answer,
-                         "toolCalls": [{"id": "c1", "name": "replace", "args": {"file_path": str(folder / "assist" / "draft-master.md")}}]})
-record.write_text(json.dumps(data), encoding="utf-8")
+step = {"id": f"g{len(prompt)}", "timestamp": "2026-12-15T10:00:04Z", "type": "gemini", "content": ""}
+call = [{"id": "c1", "name": "replace", "args": {"file_path": str(folder / "assist" / "draft-master.md")}}]
+keep(step, {**step, "toolCalls": call}, {**step, "toolCalls": call},       # the step, written again as it grows
+     {"id": f"r{len(prompt)}", "timestamp": "2026-12-15T10:00:04Z", "type": "user",
+      "content": [{"functionResponse": {"id": "c1", "name": "replace"}}]},
+     {"id": f"a{len(prompt)}", "timestamp": "2026-12-15T10:00:05Z", "type": "gemini", "content": answer})
 emit({"type": "message", "role": "assistant", "content": "Let me ", "delta": True},
      {"type": "message", "role": "assistant", "content": "look.", "delta": True},
      {"type": "tool_use", "tool_name": "replace", "tool_id": "c1",

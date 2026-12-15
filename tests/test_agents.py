@@ -16,6 +16,7 @@ HERE = Path(__file__).parent
 def gemini(env, monkeypatch):
     from translatio import settings
     monkeypatch.setenv("GEMINI_CLI_HOME", str(env / "gemini-home"))
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)      # the machine's own, not the test's
     settings.save({"assist": {"agent": "gemini", "gemini": {"command": str(HERE / "fake_gemini.py")}}})
 
 
@@ -45,6 +46,8 @@ def test_gemini_turns_go_on_in_its_own_session(client, env, gemini):
     folder = settings.root() / pid
     assert (folder / "GEMINI.md").read_text(encoding="utf-8").startswith("# This folder is a Translatio project")
     assert json.loads((folder / ".gemini" / "settings.json").read_text())["model"]["maxSessionTurns"] == 60
+    # no key of Translatio's for Gemini: the CLI's own sign-in, and the folder trusted for the turn
+    assert "GEMINI_CLI_AUTH_OVERRIDE" not in call["env"] and call["env"]["GEMINI_CLI_TRUST_WORKSPACE"] == "true"
 
     review = client.get(f"/api/projects/{pid}/proposals/{r['proposal']}").json()
     assert review["author"] == "gemini" and len(review["hunks"]) == 1
@@ -57,8 +60,8 @@ def test_gemini_turns_go_on_in_its_own_session(client, env, gemini):
     assert args[args.index("--resume") + 1] == session["native"] and second["changes"] == 2
 
     msgs = client.get(f"/api/projects/{pid}/assist/sessions/{r['session']}").json()["messages"]
-    assert [m["role"] for m in msgs] == ["user", "agent", "tool"] * 2
-    assert msgs[0]["text"] == "CORRECT it" and msgs[2]["text"] == "replace assist/draft-master.md"
+    assert [m["role"] for m in msgs] == ["user", "tool", "agent"] * 2
+    assert msgs[0]["text"] == "CORRECT it" and msgs[1]["text"] == "replace assist/draft-master.md"
 
     # in a terminal: Gemini's own session, resumed
     from translatio import assist
@@ -67,6 +70,31 @@ def test_gemini_turns_go_on_in_its_own_session(client, env, gemini):
         m.setattr(assist.subprocess, "Popen", lambda args, **kw: opened.append(args))
         t = client.post(f"/api/projects/{pid}/assist/sessions/{r['session']}/terminal").json()
     assert session["native"] in t["command"] and "--resume" in opened[0]
+
+
+def test_gemini_runs_on_translatios_key(client, env, gemini):
+    from translatio import settings
+    settings.save({"providers": {"gemini": {"api_key": "AIza-test"}}})
+    pid = _project(client)
+    _turn(client, pid, "a question")
+    e = _calls(env, pid)[0]["env"]
+    assert e["GEMINI_API_KEY"] == "AIza-test" and e["GEMINI_CLI_AUTH_OVERRIDE"] == "gemini-api-key"
+    settings.save({"assist": {"gemini": {"auth": "login"}}})
+    _turn(client, pid, "another")
+    assert "GEMINI_CLI_AUTH_OVERRIDE" not in _calls(env, pid)[1]["env"]
+
+
+def test_an_older_gemini_session_file_is_read_too(env, monkeypatch, tmp_path):
+    from translatio import agents
+    monkeypatch.setenv("GEMINI_CLI_HOME", str(tmp_path))
+    chats = tmp_path / ".gemini" / "tmp" / "proj" / "chats"
+    chats.mkdir(parents=True)
+    sid = "1234abcd-0000-0000-0000-000000000000"
+    (chats / "session-2026-12-15T10-00-1234abcd.json").write_text(json.dumps({"sessionId": sid, "messages": [
+        {"type": "user", "content": [{"text": "<translatio>x</translatio>\n\nHello"}], "timestamp": "t"},
+        {"type": "gemini", "content": "Hi.", "toolCalls": [{"name": "read_file", "args": {"file_path": "a.md"}}], "timestamp": "t"}]}))
+    msgs = agents.AGENTS["gemini"].messages(sid, tmp_path / "proj")
+    assert [(m["role"], m["text"]) for m in msgs] == [("user", "Hello"), ("tool", "read_file a.md"), ("agent", "Hi.")]
 
 
 def test_gemini_stopped_at_its_limit_and_failing(client, env, gemini):
