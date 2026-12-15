@@ -10,6 +10,7 @@ const panel = document.getElementById("assist");
 let hooks = null;         // from the view with a text: flush, reload, selection, openProposal
 let project = null, stage = null, sid = null, state = null, live = null, es = null;
 let info = null;          // the agents: which is chosen, which are found
+let drawing = 0;          // the latest drawing of the panel; an older one still waiting stops
 
 export async function assistInfo() {
   info = await api.get("/api/assist").catch(() => ({ available: false, agent: "claude", agents: {} }));
@@ -100,6 +101,7 @@ function label(s) {
 }
 
 async function render() {
+  const mine = ++drawing;
   panel.innerHTML = "";
   const close = h("button", { class: "icon", title: t("close"), "aria-label": t("close"), onclick: closePanel }, "×");
   const W = agentWords(current());
@@ -121,6 +123,7 @@ async function render() {
   if (sid) {
     let msgs = [];
     try { msgs = (await api.get(`/api/projects/${project.id}/assist/sessions/${sid}`)).messages; } catch (e) { fail(e); }
+    if (mine !== drawing) return;
     // the turn running now shows as it comes; its words from the record only
     // where the page was loaded while it ran
     if (live) {
@@ -142,6 +145,7 @@ async function render() {
     const P = agentWords(pr.author);
     let n = "?", stale = false;
     try { const r = await api.get(`/api/projects/${project.id}/proposals/${pr.id}`); n = r.hunks.length; stale = r.stale; } catch (_) { /* shown without a count */ }
+    if (mine !== drawing) return;
     back.append(h("div", { class: "a-proposal" },
       h("span", {}, stale ? t("assist_proposal_stale", P) : t(n === 1 ? "assist_proposal_1" : "assist_proposal", { ...P, n })),
       h("span", { class: "spacer" }),
