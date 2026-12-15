@@ -20,6 +20,9 @@ lines = [] if record.is_file() else [
     {"sessionId": sid, "startTime": "2026-12-15T10:00:00Z", "kind": "main"},
     {"id": "ctx", "timestamp": "2026-12-15T10:00:00Z", "type": "user",
      "content": [{"text": "<session_context>\nThis is the Gemini CLI."}]}]
+# on going on, the CLI writes earlier messages again, the model's thinking among the parts
+lines += [] if not record.is_file() else [{"$patch": {"updates": [
+    {"id": "ctx", "content": [{"text": "THINKING about it", "thought": True}, {"text": "<session_context>"}]}]}}]
 lines += [{"id": f"u{len(prompt)}", "timestamp": "2026-12-15T10:00:01Z", "type": "user", "content": [{"text": prompt}]},
           {"$set": {"lastUpdated": "2026-12-15T10:00:01Z"}}]
 
@@ -30,10 +33,11 @@ def keep(*more):
             f.write(json.dumps(x) + "\n")
 
 
-emit({"type": "init", "session_id": sid, "model": "gemini-fake"},
+emit({"type": "init", "session_id": sid, "model": "auto"},
      {"type": "message", "role": "user", "content": prompt})
 if "FAIL" in prompt:
-    emit({"type": "result", "status": "error", "error": {"type": "unknown", "message": "API Error: no quota"}})
+    emit({"type": "error", "severity": "error", "message": "API Error: no quota"},
+         {"type": "result", "status": "error", "error": {"type": "unknown", "message": ""}})
     keep()
     sys.exit(1)
 changed = edit(prompt, folder)
@@ -54,4 +58,6 @@ if "LIMIT" in prompt:
     emit({"type": "result", "status": "error", "error": {"type": "FatalTurnLimitedError",
                                                          "message": "Reached max session turns"}})
     sys.exit(53)
-emit({"type": "result", "status": "success", "stats": {"total_tokens": 30, "input_tokens": 20, "output_tokens": 10}})
+emit({"type": "result", "status": "success", "stats": {"total_tokens": 30, "input_tokens": 20, "output_tokens": 10,
+                                                       "models": {"gemini-router": {"output_tokens": 1},
+                                                                  "gemini-main": {"output_tokens": 9}}}})

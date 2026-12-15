@@ -51,6 +51,7 @@ def test_gemini_turns_go_on_in_its_own_session(client, env, gemini):
 
     review = client.get(f"/api/projects/{pid}/proposals/{r['proposal']}").json()
     assert review["author"] == "gemini" and len(review["hunks"]) == 1
+    assert review["model"] == "gemini-main"      # from the end of the stream, not the "auto" of its start
 
     # the next turn goes on in Gemini's own session, by its id
     session = next(s for s in client.get(f"/api/projects/{pid}/assist?stage=master").json()["sessions"])
@@ -61,6 +62,7 @@ def test_gemini_turns_go_on_in_its_own_session(client, env, gemini):
 
     msgs = client.get(f"/api/projects/{pid}/assist/sessions/{r['session']}").json()["messages"]
     assert [m["role"] for m in msgs] == ["user", "tool", "agent"] * 2
+    assert not any("THINKING" in m["text"] or "session_context" in m["text"] for m in msgs)
     assert msgs[0]["text"] == "CORRECT it" and msgs[1]["text"] == "replace assist/draft-master.md"
 
     # in a terminal: Gemini's own session, resumed
@@ -94,7 +96,7 @@ def test_an_older_gemini_session_file_is_read_too(env, monkeypatch, tmp_path):
         {"type": "user", "content": [{"text": "<translatio>x</translatio>\n\nHello"}], "timestamp": "t"},
         {"type": "gemini", "content": "Hi.", "toolCalls": [{"name": "read_file", "args": {"file_path": "a.md"}}], "timestamp": "t"}]}))
     msgs = agents.AGENTS["gemini"].messages(sid, tmp_path / "proj")
-    assert [(m["role"], m["text"]) for m in msgs] == [("user", "Hello"), ("tool", "read_file a.md"), ("agent", "Hi.")]
+    assert [(m["role"], m["text"]) for m in msgs] == [("user", "Hello"), ("agent", "Hi."), ("tool", "read_file a.md")]
 
 
 def test_gemini_stopped_at_its_limit_and_failing(client, env, gemini):

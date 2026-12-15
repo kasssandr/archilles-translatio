@@ -71,6 +71,7 @@ class Turn:
         self.cost_usd = None
         self.tokens = None
         self.held: list[str] = []   # words that came in pieces, not yet passed on
+        self.warning = ""           # the last warning the agent gave while it went on
 
 
 class Agent:
@@ -276,16 +277,26 @@ class Gemini(Agent):
         elif kind == "tool_use":
             yield from self._said(turn)
             yield "tool", tool_line(ev.get("tool_name", ""), ev.get("parameters"), folder)
+        elif kind == "error":                    # a warning or an error the run goes on after
+            yield from self._said(turn)
+            turn.warning = ev.get("message") or ""
+            yield "tool", f"⚠ {turn.warning[:200]}"
         elif kind == "result":
             yield from self._said(turn)
             turn.ended = True
             stats = ev.get("stats") or {}
-            turn.tokens = {k: stats[k] for k in ("input_tokens", "output_tokens", "total_tokens") if k in stats} or None
+            turn.tokens = {k: stats[k] for k in ("input_tokens", "output_tokens", "total_tokens", "cached", "input")
+                           if k in stats} or None
+            # the stream's start names only "auto"; which model did the work is
+            # told at the end: the one that wrote most (a router writes little)
+            models = stats.get("models") or {}
+            if models:
+                turn.model = max(models, key=lambda m: (models[m] or {}).get("output_tokens") or 0)
             if ev.get("status") != "success":
                 err = ev.get("error") or {}
                 turn.limit = err.get("type") == "FatalTurnLimitedError"
                 if not turn.limit:
-                    turn.error = err.get("message") or "error"
+                    turn.error = err.get("message") or turn.warning or "error"
 
     @staticmethod
     def _said(turn: Turn):
@@ -331,8 +342,8 @@ class Gemini(Agent):
                 d = json.loads(line)
             except ValueError:
                 continue
-            if not isinstance(d, dict) or "$set" in d:
-                continue
+            if not isinstance(d, dict) or "$set" in d or "$patch" in d:
+                continue        # bookkeeping, and the content again with the model's thinking
             if head is None and "sessionId" in d:
                 head = d
             elif d.get("id"):
@@ -350,7 +361,8 @@ class Gemini(Agent):
         def text_of(content) -> str:
             if isinstance(content, str):
                 return content
-            return "".join(p.get("text", "") for p in content or [] if isinstance(p, dict))
+            # the model's thinking, where it stands among the parts, is not shown
+            return "".join(p.get("text", "") for p in content or [] if isinstance(p, dict) and not p.get("thought"))
 
         for m in self._records(path)[1:]:
             at = m.get("timestamp")
@@ -361,10 +373,11 @@ class Gemini(Agent):
                 if shown := _user_text(said):
                     out.append({"role": "user", "text": shown, "at": at})
             elif m.get("type") == "gemini":
-                for call in m.get("toolCalls") or []:
-                    out.append({"role": "tool", "text": tool_line(call.get("name", ""), call.get("args"), folder), "at": at})
+                # as the stream gives them: what it says, then the steps it takes
                 if said := text_of(m.get("content")).strip():
                     out.append({"role": "agent", "text": said, "at": at})
+                for call in m.get("toolCalls") or []:
+                    out.append({"role": "tool", "text": tool_line(call.get("name", ""), call.get("args"), folder), "at": at})
         return out
 
 
