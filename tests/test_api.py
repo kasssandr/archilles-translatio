@@ -609,6 +609,7 @@ def test_production_orders_an_indesign_document_as_the_reflow_is_set(client, env
     assert cmd[cmd.index("-m") + 2] == "idml"
     assert cmd[cmd.index("--paper") + 1] == "a4" and cmd[cmd.index("--font") + 1] == "gentium"
     assert cmd[cmd.index("--design") + 1] == "plain" and cmd[cmd.index("--enrichments") + 1] == "none"
+    assert cmd[cmd.index("--marks") + 1] == "margin"
 
 
 def test_a_translation_from_the_archillator_comes_back_checked(client, env):

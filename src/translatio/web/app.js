@@ -300,7 +300,7 @@ async function productionView(p) {
         h("label", {}, t("out_setting")), h("div", {},
           checks("settings", ["page_for_page", "reflow", "tablet", "parallel"], (v) => t("set_" + v), paged, (v) => t("set_" + v + "_hint")),
           state.has_pages ? null : h("div", { class: "small muted" }, t("out_needs_pdf"))),
-        o.settings.includes("reflow") ? [h("label", {}, t("out_marks")), h("div", {}, choice("marks", ["margin", "inline"], (v) => t("marks_" + v)))] : null,
+        o.settings.includes("reflow") || o.files.includes("idml") ? [h("label", {}, t("out_marks")), h("div", {}, choice("marks", ["margin", "inline"], (v) => t("marks_" + v)))] : null,
         o.settings.includes("reflow") || o.files.includes("idml") ? [h("label", {}, t("out_paper")), h("div", {}, choice("paper", ["octavo", "a5", "a4", "letter"], (v) => t("paper_" + v)))] : null,
         h("label", {}, t("out_design")), h("div", {},
           choice("design", ["auto", "ornamented", "plain"], (v) => v === "auto"
