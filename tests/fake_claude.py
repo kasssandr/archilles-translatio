@@ -9,7 +9,7 @@ import uuid
 from pathlib import Path
 
 args = sys.argv[1:]
-prompt = sys.stdin.read()
+prompt = sys.stdin.buffer.read().decode("utf-8")  # as Translatio writes it
 sid = args[args.index("--session-id") + 1] if "--session-id" in args else args[args.index("--resume") + 1]
 folder = Path.cwd()
 (folder / "assist").mkdir(exist_ok=True)

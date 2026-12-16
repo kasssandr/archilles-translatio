@@ -68,9 +68,11 @@ def test_gemini_turns_go_on_in_its_own_session(client, env, gemini):
 
     # in a terminal: Gemini's own session, resumed
     from translatio import assist
+    from test_assist import _a_terminal
     opened = []
     with pytest.MonkeyPatch.context() as m:
-        m.setattr(assist.subprocess, "Popen", lambda args, **kw: opened.append(args))
+        _a_terminal(m, assist)
+        m.setattr(assist.subprocess, "Popen", lambda args, **kw: opened.append(" ".join(args)))
         t = client.post(f"/api/projects/{pid}/assist/sessions/{r['session']}/terminal").json()
     assert session["native"] in t["command"] and "--resume" in opened[0]
 
