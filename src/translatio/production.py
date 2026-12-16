@@ -433,7 +433,8 @@ def _command(item: dict, src: Path, dest: Path, p: Project, o: dict) -> list[str
         # Set by DesignCraft as the reflowed PDF is; its face lands beside it
         # in the output folder, in "Document Fonts".
         cmd += ["idml", str(src), "--out", str(dest), "--enrichments", mode, *noted,
-                "--design", design(o, src.read_text(encoding="utf-8")), "--paper", o.get("paper", "octavo")]
+                "--design", design(o, src.read_text(encoding="utf-8")), "--paper", o.get("paper", "octavo"),
+                "--marks", o["marks"]]
         if o.get("font", "auto") != "auto":
             cmd += ["--font", o["font"]]
         return cmd
