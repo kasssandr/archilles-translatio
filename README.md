@@ -22,7 +22,7 @@ only you close a stage, and you decide what comes next.
 | 2 Master | the transcription in the original language is faithful and ready to translate |
 | 3 Preparation | quotations in third languages and name forms are decided; the result is the source text the translation is made from |
 | 4 Translation | the translation is complete and checked |
-| 5 Production | the files you ordered (Markdown, PDF, EPUB, Word) are made and delivered |
+| 5 Production | the files you ordered (Markdown, PDF, EPUB, Word, InDesign) are made and delivered |
 
 The names of the stages and of what production makes, in English and German, are in
 [docs/GLOSSARY.md](docs/GLOSSARY.md).

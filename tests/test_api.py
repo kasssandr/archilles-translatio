@@ -594,6 +594,23 @@ def test_production_names_the_editions_where_the_text_is_enriched(client, env, m
         "Sample Article (reading edition, reflow).pdf", "Sample Article (study edition, reflow).pdf"]
 
 
+def test_production_orders_an_indesign_document_as_the_reflow_is_set(client, env, monkeypatch):
+    from pathlib import Path
+    from translatio import production, settings
+    from translatio.project import Project
+    pid = _translated(client, env, monkeypatch)
+    s = client.put(f"/api/projects/{pid}/production/order?lang=de", json={
+        "files": ["idml"], "paper": "a4", "font": "gentium", "design": "plain"}).json()
+    assert [i["name"] for i in s["plan"]] == ["Sample Article (A4-Arbeitsexemplar).idml"]
+    item, o = s["plan"][0], s["order"]
+    src = env / "x.md"
+    src.write_text("# Sample\n\nText.\n", encoding="utf-8")
+    cmd = production._command(item, src, Path("out.idml"), Project(settings.root() / pid), o)
+    assert cmd[cmd.index("-m") + 2] == "idml"
+    assert cmd[cmd.index("--paper") + 1] == "a4" and cmd[cmd.index("--font") + 1] == "gentium"
+    assert cmd[cmd.index("--design") + 1] == "plain" and cmd[cmd.index("--enrichments") + 1] == "none"
+
+
 def test_a_translation_from_the_archillator_comes_back_checked(client, env):
     from translatio import production, settings, translate
     from translatio.project import Project

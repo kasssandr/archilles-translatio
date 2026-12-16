@@ -6,7 +6,8 @@ it carries the enrichments of a study edition, or else the master.
 
 An order is one choice or more on each of three axes (docs/GLOSSARY.md):
 which text (reading or study edition), how a PDF is set (page for page,
-reflow, tablet, parallel text) and which files (Markdown, PDF, EPUB, Word).
+reflow, tablet, parallel text) and which files (Markdown, PDF, EPUB, Word,
+InDesign).
 Every file is
 made by Scriptor from the text as it stands at its last version, and
 lands in the output folder of the settings under a name that says what it is.
@@ -34,10 +35,11 @@ TEXTS = ("reading", "study")
 SETTINGS = ("page_for_page", "reflow", "tablet", "parallel")
 # The settings' names until 2026-12; an order saved then is read with these.
 RENAMED = {"reference": "page_for_page", "synopsis": "parallel"}
-FILES = ("md", "pdf", "epub", "docx")
+FILES = ("md", "pdf", "epub", "docx", "idml")
 # The design of a PDF, its face and the paper of a reflowed one (Scriptor:
 # --design, --font, --paper); "auto" leaves the design to the text and the
-# settings, the face to the design.
+# settings, the face to the design. An InDesign document (IDML) is set as
+# the reflowed PDF is, on its paper, in its design and face.
 DESIGNS = ("auto", "ornamented", "plain")
 FONTS = ("auto", "garamond", "libertinus", "noto", "gentium")
 PAPERS = ("octavo", "a5", "a4", "letter")
@@ -371,7 +373,7 @@ def plan(p: Project, o: dict, lang: str = "en") -> list[dict]:
         orig = _safe(_original_title(p, text))
         out.append({"kind": "master", "name": f"{surname} - {orig} ({lab['master']}).md" if surname
                     else f"{orig} ({lab['master']}).md"})
-    for kind in ("pdf", "epub", "docx"):
+    for kind in ("pdf", "epub", "docx", "idml"):
         if kind not in o["files"]:
             continue
         for tx in texts:
@@ -384,7 +386,7 @@ def plan(p: Project, o: dict, lang: str = "en") -> list[dict]:
                 if st == "parallel":
                     # The two forms are two files: one does not replace the other.
                     parts.append(lab[o["overrun"]])
-                if st == "reflow" and o["paper"] != "octavo":
+                if (st == "reflow" or kind == "idml") and o["paper"] != "octavo":
                     parts.append(lab[o["paper"]])
                 suffix = f" ({', '.join(parts)})" if parts else ""
                 out.append({"kind": kind, "text": tx, "setting": st, "name": f"{base}{suffix}.{kind}"})
@@ -426,6 +428,14 @@ def _command(item: dict, src: Path, dest: Path, p: Project, o: dict) -> list[str
             cmd += ["--profile", "tablet"]
         elif st == "parallel":
             cmd += ["--profile", "parallel", "--original", str(p.pages_pdf), "--overrun", o["overrun"]]
+        return cmd
+    if item["kind"] == "idml":
+        # Set by DesignCraft as the reflowed PDF is; its face lands beside it
+        # in the output folder, in "Document Fonts".
+        cmd += ["idml", str(src), "--out", str(dest), "--enrichments", mode, *noted,
+                "--design", design(o, src.read_text(encoding="utf-8")), "--paper", o.get("paper", "octavo")]
+        if o.get("font", "auto") != "auto":
+            cmd += ["--font", o["font"]]
         return cmd
     return cmd + [item["kind"], str(src), "--out", str(dest), "--enrichments", mode, *noted]
 

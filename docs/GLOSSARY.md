@@ -184,6 +184,7 @@ where it is not octavo: `… (Neuumbruch, A4-Arbeitsexemplar).pdf`.
 | `pdf` | PDF | PDF | in one of the settings above |
 | `epub` | EPUB | EPUB | runs on; the original's pages in its page list, the notes as pop-ups (`scriptor epub`) |
 | `docx` | Word | Word | runs on, with real footnotes and the original's pages as bookmarks; for further editing (`scriptor docx`) |
+| `idml` | InDesign (IDML) | InDesign (IDML) | the reflowed setting as a layout document, in its paper, design and face, the face beside it in `Document Fonts`; for further work in InDesign or DesignCraft, which sets it (`scriptor idml`) |
 
 ### Output folder
 

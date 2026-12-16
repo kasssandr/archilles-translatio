@@ -301,7 +301,7 @@ async function productionView(p) {
           checks("settings", ["page_for_page", "reflow", "tablet", "parallel"], (v) => t("set_" + v), paged, (v) => t("set_" + v + "_hint")),
           state.has_pages ? null : h("div", { class: "small muted" }, t("out_needs_pdf"))),
         o.settings.includes("reflow") ? [h("label", {}, t("out_marks")), h("div", {}, choice("marks", ["margin", "inline"], (v) => t("marks_" + v)))] : null,
-        o.settings.includes("reflow") ? [h("label", {}, t("out_paper")), h("div", {}, choice("paper", ["octavo", "a5", "a4", "letter"], (v) => t("paper_" + v)))] : null,
+        o.settings.includes("reflow") || o.files.includes("idml") ? [h("label", {}, t("out_paper")), h("div", {}, choice("paper", ["octavo", "a5", "a4", "letter"], (v) => t("paper_" + v)))] : null,
         h("label", {}, t("out_design")), h("div", {},
           choice("design", ["auto", "ornamented", "plain"], (v) => v === "auto"
             ? t("design_auto", { kind: t(state.essay ? "kind_essay" : "kind_book"), design: t("design_" + state.design) })
@@ -311,7 +311,7 @@ async function productionView(p) {
           choice("font", ["auto", "garamond", "libertinus", "noto", "gentium"], (v) => v === "auto"
             ? t("font_auto", { font: t(state.design === "plain" ? "font_noto" : "font_garamond") }) : t("font_" + v))),
         o.settings.includes("parallel") && state.has_pages ? [h("label", {}, t("out_overrun")), h("div", {}, choice("overrun", ["extra", "extended"], (v) => t("overrun_" + v)))] : null,
-        h("label", {}, t("out_files")), checks("files", ["md", "pdf", "epub", "docx"], (v) => t("file_" + v))),
+        h("label", {}, t("out_files")), checks("files", ["md", "pdf", "epub", "docx", "idml"], (v) => t("file_" + v))),
       h("h2", {}, t("out_plan")),
       h("div", { class: "card" },
         state.plan.length
