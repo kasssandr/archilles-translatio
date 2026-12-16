@@ -9,7 +9,7 @@ from pathlib import Path
 
 def start() -> tuple[list[str], str, Path]:
     args = sys.argv[1:]
-    prompt = sys.stdin.read()
+    prompt = sys.stdin.buffer.read().decode("utf-8")  # as Translatio writes it
     folder = Path.cwd()
     (folder / "assist").mkdir(exist_ok=True)
     with (folder / "assist" / "fake_calls.jsonl").open("a", encoding="utf-8") as f:

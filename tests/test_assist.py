@@ -91,13 +91,23 @@ def test_a_second_turn_goes_on_from_the_open_proposal(client, env, claude):
     assert "# A, more" in text and "Text, corrected." not in text
 
 
+def _a_terminal(m, assist):
+    """A terminal program, where the machine has none (a server without a
+    desktop). On a Mac the command stands inside a script, so the tests read
+    what is opened as one line."""
+    which = assist.shutil.which
+    m.setattr(assist.shutil, "which",
+              lambda name, *a, **k: f"/usr/bin/{name}" if name == "x-terminal-emulator" else which(name, *a, **k))
+
+
 def test_the_terminal_and_back(client, env, claude, monkeypatch):
     from translatio import settings
     pid = _project(client)
     sid = _turn(client, pid, "look at it")["result"]["session"]
     opened = []
     with monkeypatch.context() as m:
-        m.setattr(claude.subprocess, "Popen", lambda args, **kw: opened.append(args))
+        _a_terminal(m, claude)
+        m.setattr(claude.subprocess, "Popen", lambda args, **kw: opened.append(" ".join(args)))
         r = client.post(f"/api/projects/{pid}/assist/sessions/{sid}/terminal").json()
     assert opened and "--resume" in opened[0] and sid in opened[0] and sid in r["command"]
 
