@@ -49,6 +49,21 @@ def test_diff_keeps_paragraphs_together_when_one_is_split():
     assert diffing.apply(a, hunks, {h["id"] for h in hunks}) == b
 
 
+def test_diff_does_not_anchor_on_a_line_that_moved():
+    # a page mark renumbered whose old number returns further on must not draw
+    # the comparison away from the long stretch of paragraphs that agree
+    paras = [f"Paragraph {n} says something of its own, word {n * 7}." for n in range(30)]
+    a = "\n\n".join(["[p. 12]", *paras]) + "\n"
+    changed = list(paras)
+    changed[3] = changed[3].replace("something", "anything")
+    b = "\n\n".join(["[p. 6]", *changed[:20], "[p. 12]", *changed[20:]]) + "\n"
+    hunks = diffing.diff(a, b)
+    assert [(h["old"].strip(), h["new"].strip()) for h in hunks] == [
+        ("12]", "6]"), ("something", "anything"), ("", "[p. 12]")]
+    assert diffing.apply(a, hunks, {h["id"] for h in hunks}) == b
+    assert diffing.apply(a, hunks, {hunks[0]["id"], hunks[2]["id"]}) == b.replace("anything", "something")
+
+
 def test_diff_of_long_stretches_is_anchored_and_exact():
     import random
     rnd = random.Random(7)

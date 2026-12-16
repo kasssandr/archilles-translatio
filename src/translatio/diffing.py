@@ -31,24 +31,24 @@ def diff(a: str, b: str) -> list[dict]:
         hunks.append({"id": len(hunks), "a": [a0, a1], "b": [b0, b1],
                       "old": a[a0:a1], "new": b[b0:b1]})
 
-    # Blank lines may not anchor the comparison of lines: where a paragraph
-    # was split or joined, they would pair each old paragraph with the next
-    # new one, and every change after would be shown against the wrong text.
-    sm = difflib.SequenceMatcher(_blank, la, lb, autojunk=False)
-    for op, i1, i2, j1, j2 in sm.get_opcodes():
-        if op == "equal":
-            continue
-        if op == "replace":
-            # the changed lines together, word by word: paragraphs split,
-            # joined or moved by a line still meet their own words
-            _word_hunks("".join(la[i1:i2]), "".join(lb[j1:j2]), oa[i1], ob[j1], add)
-        else:
-            add(oa[i1], oa[i2], ob[j1], ob[j2])
+    # Only the lines with text are compared. Blank lines may not anchor: where
+    # a paragraph was split or joined, they would pair each old paragraph with
+    # the next new one. Nor may they cut the stretches that agree into single
+    # paragraphs, as junk would: then lines that recur (a lone '"' or '-')
+    # anchor in the wrong place, and paragraphs far apart are compared.
+    ia = [i for i, ln in enumerate(la) if ln.strip()]
+    ib = [j for j, ln in enumerate(lb) if ln.strip()]
+    sm = difflib.SequenceMatcher(None, [la[i] for i in ia], [lb[j] for j in ib], autojunk=False)
+    # Between two lines that agree lies a gap on each side, blank lines
+    # included; where the gaps differ, they are compared word by word as a
+    # whole, so paragraphs split, joined or moved still meet their own words.
+    pairs = [(ia[k + d], ib[m + d]) for k, m, n in sm.get_matching_blocks() for d in range(n)]
+    pi, pj = 0, 0
+    for i, j in pairs + [(len(la), len(lb))]:
+        if a[oa[pi]:oa[i]] != b[ob[pj]:ob[j]]:
+            _word_hunks(a[oa[pi]:oa[i]], b[ob[pj]:ob[j]], oa[pi], ob[pj], add)
+        pi, pj = i + 1, j + 1
     return hunks
-
-
-def _blank(line: str) -> bool:
-    return not line.strip()
 
 
 SMALL = 2000    # tokens two stretches may have together to be compared directly
