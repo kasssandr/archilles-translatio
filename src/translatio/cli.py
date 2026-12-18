@@ -191,6 +191,11 @@ def _put(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Titles and languages contain characters ("→", "—") that a Windows
+    # console code page such as cp1252 cannot encode.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(prog="translatio", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, default=8765)
