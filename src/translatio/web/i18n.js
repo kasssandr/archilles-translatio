@@ -4,6 +4,8 @@ const S = {
   en: {
     projects: "Projects", new_project: "New project", drop_pdf: "Drop a PDF, EPUB, DOCX, Markdown or text file here (a bundle with its .pagination.json and PDF), or",
     choose_file: "choose a file", no_projects: "No projects yet.", created: "created",
+    sort_by: "Sort by", sort_changed: "last worked on", sort_title: "title", sort_author: "author (surname)",
+    sort_created: "date added", search_projects: "Search title or author", no_match: "No project matches.",
     settings: "Settings", save: "Save", saved: "Saved", cancel: "Cancel", close: "Close",
     stage_intake: "Intake", stage_master: "Master", stage_preparation: "Preparation",
     stage_translation: "Translation", stage_production: "Production",
@@ -229,6 +231,8 @@ const S = {
   de: {
     projects: "Projekte", new_project: "Neues Projekt", drop_pdf: "PDF, EPUB, DOCX, Markdown- oder Textdatei hier ablegen (ein Bündel mit seiner .pagination.json und dem PDF) oder",
     choose_file: "Datei wählen", no_projects: "Noch keine Projekte.", created: "angelegt",
+    sort_by: "Sortieren nach", sort_changed: "zuletzt bearbeitet", sort_title: "Titel", sort_author: "Autor (Nachname)",
+    sort_created: "Aufnahmedatum", search_projects: "Titel oder Autor suchen", no_match: "Kein Projekt passt.",
     settings: "Einstellungen", save: "Speichern", saved: "Gespeichert", cancel: "Abbrechen", close: "Schließen",
     stage_intake: "Eingang", stage_master: "Master", stage_preparation: "Vorbereitung",
     stage_translation: "Übersetzung", stage_production: "Herstellung",

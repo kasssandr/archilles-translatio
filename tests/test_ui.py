@@ -729,3 +729,44 @@ def test_the_agent_for_new_conversations_is_chosen_in_the_settings(server, clien
         assert "Gemini's proposal" in page.locator(".modal h2").inner_text()
         browser.close()
         assert errors == []
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_project_list_sorted_and_searched(server, client, env, engine):
+    import os
+    from translatio import settings
+    for i, (name, author) in enumerate((("Zeta.md", "Anna Bauer"), ("Alpha.md", "Carl Adler"), ("Mitte.md", ""))):
+        pid = client.post("/api/projects", files={"file": (name, b"# T\n\nText.\n", "text/markdown")},
+                          data={"meta": json.dumps({"author": author})}).json()["id"]
+        for f in (settings.root() / pid).glob("*.json*"):   # worked on one after the other
+            os.utime(f, (time.time() + 60 * i, time.time() + 60 * i))
+
+    with pw_api.sync_playwright() as pw:
+        try:
+            browser = getattr(pw, engine).launch()
+        except Exception as e:  # browser not installed here
+            pytest.skip(f"{engine} not available: {e}")
+        page = browser.new_page()
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("localStorage.setItem('translatio.lang','en')")
+        page.goto(server)
+        page.wait_for_selector(".project-row")
+        titles = lambda: page.locator(".project-row .title").all_inner_texts()
+        assert titles()[0] == "Mitte"                       # last worked on first
+
+        page.select_option(".project-tools select", "title")
+        assert titles() == ["Alpha", "Mitte", "Zeta"]
+        page.select_option(".project-tools select", "author")
+        assert titles() == ["Alpha", "Zeta", "Mitte"]       # Adler, Bauer, none last
+
+        page.fill(".project-search", "bau")
+        assert titles() == ["Zeta"]
+        page.fill(".project-search", "nobody")
+        assert page.locator(".projects .empty").count() == 1
+
+        page.reload()                                       # the order is kept
+        page.wait_for_selector(".project-row")
+        assert page.locator(".project-tools select").input_value() == "author"
+        assert not errors
+        browser.close()

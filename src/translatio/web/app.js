@@ -114,6 +114,38 @@ window.addEventListener("DOMContentLoaded", async () => {
 
 // ----- projects --------------------------------------------------------------
 
+// The orders of the project list; the first is the default.
+const PROJECT_SORTS = ["changed", "title", "author", "created"];
+
+// Lower case without diacritics, so that "ancetres" finds "Ancêtres".
+const folded = (s) => (s || "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
+// The first author's surname: "Surname, First" as written, else the last word
+// (as production names its files).
+function surname(author) {
+  const first = (author || "").trim().split(/\s*(?:&|;| and | und |\/)\s*/)[0];
+  if (first.includes(",")) return first.split(",")[0].trim();
+  const words = first.split(/\s+/).filter(Boolean);
+  return words.length ? words[words.length - 1] : "";
+}
+
+function sortProjects(list, by) {
+  const coll = new Intl.Collator(getLang(), { sensitivity: "base", numeric: true });
+  const byTitle = (a, b) => coll.compare(a.title || "", b.title || "");
+  // Times carry their offset (summer and winter time differ), so compare instants.
+  const when = (s) => Date.parse(s || "") || 0;
+  const newest = (k) => (a, b) => (when(b[k]) - when(a[k])) || byTitle(a, b);
+  const cmp = {
+    changed: newest("changed"),
+    created: newest("created"),
+    title: byTitle,
+    // Projects without an author come last.
+    author: (a, b) => (!surname(a.author) - !surname(b.author)) || coll.compare(surname(a.author), surname(b.author))
+      || coll.compare(a.author || "", b.author || "") || byTitle(a, b),
+  }[by];
+  return list.slice().sort(cmp);
+}
+
 async function projectsView() {
   setTop(null);
   const list = await api.get("/api/projects");
@@ -125,14 +157,34 @@ async function projectsView() {
   drop.ondragleave = () => drop.classList.remove("over");
   drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); if (e.dataTransfer.files.length) upload([...e.dataTransfer.files]); };
 
-  const rows = list.length ? list.slice().reverse().map((p) => h("a", { class: "project-row", href: `#/p/${p.id}` },
+  const row = (p) => h("a", { class: "project-row", href: `#/p/${p.id}` },
     h("div", {}, h("div", { class: "title" }, p.title),
       h("div", { class: "small muted" }, [p.author, p.year, p.source_lang && p.target_lang ? `${p.source_lang} → ${p.target_lang}` : p.source_lang].filter(Boolean).join(" · ")),
       p.work_note ? h("div", { class: "small work-note", title: p.work_note }, "✎ ", p.work_note.split("\n")[0]) : null),
     h("div", { class: "mini-stages", title: STAGES.map((s) => `${t("stage_" + s)}: ${t("status_" + shownStatus(p, s))}`).join("\n") },
       STAGES.map((s) => h("span", { class: shownStatus(p, s) }))),
-  )) : [h("p", { class: "empty" }, t("no_projects"))];
-  main.append(h("div", { class: "page" }, h("h1", {}, t("projects")), drop, h("div", { class: "projects" }, rows)));
+  );
+
+  // The list is sorted as the person chose (kept across visits) and filtered
+  // by what is typed into the search field, on title and author.
+  const box = h("div", { class: "projects" });
+  let sortBy = localStorage.getItem("translatio.project_sort");
+  if (!PROJECT_SORTS.includes(sortBy)) sortBy = PROJECT_SORTS[0];
+  const sortSel = h("select", { "aria-label": t("sort_by"), onchange: () => {
+    sortBy = sortSel.value; localStorage.setItem("translatio.project_sort", sortBy); show(); } },
+    PROJECT_SORTS.map((k) => h("option", { value: k, selected: k === sortBy }, t("sort_" + k))));
+  const search = h("input", { type: "search", class: "project-search", placeholder: t("search_projects"),
+    "aria-label": t("search_projects"), oninput: () => show() });
+  function show() {
+    const words = folded(search.value).split(/\s+/).filter(Boolean);
+    const hits = list.filter((p) => { const hay = folded(`${p.title} ${p.author}`); return words.every((w) => hay.includes(w)); });
+    box.replaceChildren(...(hits.length ? sortProjects(hits, sortBy).map(row)
+      : [h("p", { class: "empty" }, t(list.length ? "no_match" : "no_projects"))]));
+  }
+  show();
+  const tools = list.length ? h("div", { class: "project-tools" }, search,
+    h("label", { class: "small muted" }, t("sort_by"), " ", sortSel)) : null;
+  main.append(h("div", { class: "page" }, h("h1", {}, t("projects")), drop, tools, box));
 
   // Several files are a bundle: its text, its pagination sidecar and the PDF
   // with its pages. The text is the file that is neither; a PDF alone is the original.

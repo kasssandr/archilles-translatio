@@ -709,3 +709,18 @@ def test_one_paragraph_anew_by_deepl(client, env, monkeypatch):
     monkeypatch.setattr(models, "_post", used_up)
     assert client.post(f"/api/projects/{pid}/translation/paragraphs/{i}/translate",
                        json={"provider": "deepl"}).status_code == 429
+
+
+def test_a_project_says_when_it_was_last_worked_on(client, env):
+    pid = _new_project(client, env)
+    first = next(p for p in client.get("/api/projects").json() if p["id"] == pid)
+    assert first["changed"] >= first["created"][:19]
+
+    import os
+    import time
+    from translatio import settings
+    record = settings.root() / pid / "project.json"
+    later = time.time() + 3600
+    os.utime(record, (later, later))
+    again = next(p for p in client.get("/api/projects").json() if p["id"] == pid)
+    assert again["changed"] > first["changed"]

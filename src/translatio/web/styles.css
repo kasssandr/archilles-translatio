@@ -76,6 +76,9 @@ h2 { font-size: 15px; font-weight: 600; margin: 24px 0 10px; }
 
 /* project list */
 .projects { display: grid; gap: 8px; }
+.project-tools { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; }
+.project-tools .project-search { flex: 1; }
+.project-tools label { white-space: nowrap; }
 .project-row { display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; padding: 12px 14px;
                background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); color: var(--text); }
 .project-row:hover { border-color: var(--muted); }
