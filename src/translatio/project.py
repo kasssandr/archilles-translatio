@@ -259,7 +259,19 @@ class Project:
         d["next"] = {s: self.next_stage(s) for s in STAGES}
         d["pages_pdf"] = self.pages_pdf.name if self.pages_pdf else None
         d["pagination"] = (self.dir / "master" / "pagination.json").is_file()
+        d["changed"] = self.changed()
         return d
+
+    def changed(self) -> str:
+        """When the project was last worked on: the newest of its record, its
+        log and the working copies of its stages, which an edit made outside
+        Translatio changes too."""
+        files = [self.dir / "project.json", self.dir / "log.jsonl",
+                 *(self.dir / s / "current.md" for s in VERSIONED)]
+        stamps = [f.stat().st_mtime for f in files if f.is_file()]
+        if not stamps:
+            return self.data["created"]
+        return _dt.datetime.fromtimestamp(max(stamps)).astimezone().isoformat(timespec="seconds")
 
     def set_calibre(self, book: dict | None, *, fill: bool = False) -> None:
         """Name the Calibre title this project's original is (``book`` with an
