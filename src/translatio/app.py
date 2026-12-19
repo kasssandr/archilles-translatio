@@ -275,6 +275,8 @@ def _text_payload(p: Project, stage: str) -> dict:
         "findings": _findings(p, stage, text, side),
         "counts": checks.counts(text) if text else {},
         "notes": p.placed_notes(stage, text),
+        "bookmarks": p.placed_bookmarks(stage, text),
+        "last": p.last_position(stage, text),
     }
 
 
@@ -294,7 +296,8 @@ def put_text(pid: str, stage: str, body: Save):
     new_sha = p.save_working(_versioned(stage), body.text.replace("\r\n", "\n"), body.sha)
     side = pipeline.sidecar(p) if stage == "master" else None
     return {"sha": new_sha, "findings": _findings(p, stage, body.text, side),
-            "counts": checks.counts(body.text), "notes": p.placed_notes(stage, body.text)}
+            "counts": checks.counts(body.text), "notes": p.placed_notes(stage, body.text),
+            "bookmarks": p.placed_bookmarks(stage, body.text)}
 
 
 class Commit(BaseModel):
@@ -359,6 +362,47 @@ def patch_note(pid: str, nid: str, body: dict):
 @app.delete("/api/projects/{pid}/notes/{nid}")
 def delete_note(pid: str, nid: str):
     _project(pid).delete_note(nid)
+    return {"ok": True}
+
+
+# ----- last position and bookmarks ----------------------------------------
+
+class LastIn(BaseModel):
+    pos: int
+    cursor: int | None = None
+
+
+@app.put("/api/projects/{pid}/text/{stage}/last")
+def put_last(pid: str, stage: str, body: LastIn):
+    p = _project(pid)
+    p.set_last_position(_versioned(stage), p.working_text(stage), body.pos, body.cursor)
+    return {"ok": True}
+
+
+class BookmarkIn(BaseModel):
+    stage: str
+    pos: int
+    label: str = ""
+
+
+@app.post("/api/projects/{pid}/bookmarks")
+def add_bookmark(pid: str, body: BookmarkIn):
+    p = _project(pid)
+    return p.add_bookmark(_versioned(body.stage), p.working_text(body.stage), body.pos, body.label)
+
+
+class BookmarkPatch(BaseModel):
+    label: str
+
+
+@app.patch("/api/projects/{pid}/bookmarks/{bid}")
+def patch_bookmark(pid: str, bid: str, body: BookmarkPatch):
+    return _project(pid).update_bookmark(bid, body.label)
+
+
+@app.delete("/api/projects/{pid}/bookmarks/{bid}")
+def delete_bookmark(pid: str, bid: str):
+    _project(pid).delete_bookmark(bid)
     return {"ok": True}
 
 
