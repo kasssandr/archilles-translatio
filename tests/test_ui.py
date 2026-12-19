@@ -770,3 +770,57 @@ def test_project_list_sorted_and_searched(server, client, env, engine):
         assert page.locator(".project-tools select").input_value() == "author"
         assert not errors
         browser.close()
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_last_position_and_bookmarks(server, client, env, engine):
+    pdf = make_pdf(env / "s.pdf", pages=8)
+    pid = client.post("/api/projects", files={"file": ("Sample.pdf", pdf.read_bytes())},
+                      data={"meta": "{}"}).json()["id"]
+    wait(client, client.post(f"/api/projects/{pid}/scriptor").json()["id"])
+    top = "() => document.querySelector('.editor-wrap').cmEditorView.scrollDOM.scrollTop"
+
+    with pw_api.sync_playwright() as pw:
+        try:
+            browser = getattr(pw, engine).launch()
+        except Exception as e:  # browser not installed here
+            pytest.skip(f"{engine} not available: {e}")
+        page = browser.new_page(viewport={"width": 1400, "height": 500})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("localStorage.setItem('translatio.lang','en')")
+        page.goto(f"{server}/#/p/{pid}/master")
+        page.wait_for_selector(".cm-content")
+        assert page.evaluate(top) == 0
+
+        # scrolled down, the cursor put there: kept two seconds later
+        page.evaluate("""() => {
+            const v = document.querySelector('.editor-wrap').cmEditorView;
+            const i = v.state.doc.toString().indexOf('On page 6');
+            v.dispatch({selection: {anchor: i}, scrollIntoView: true}); v.focus();
+        }""")
+        page.wait_for_function(f"({top})() > 100")
+        want = client.get(f"/api/projects/{pid}/text/master").json()["text"].index("On page 6")
+        for _ in range(50):
+            last = client.get(f"/api/projects/{pid}/text/master").json()["last"]
+            if last and last["cursor"] == want:
+                break
+            time.sleep(0.1)
+        assert last and last["cursor"] == want
+
+        # a bookmark at the cursor, by the keys
+        page.keyboard.press("ControlOrMeta+Alt+b")
+        page.wait_for_selector(".item.bookmark")
+        assert page.locator(".cm-content .bubble.bookmark").count() == 1
+        page.locator(".item.bookmark input").fill("Here")
+        page.locator(".item.bookmark input").press("Enter")
+
+        # opened anew: back at the place, the cursor where it was
+        page.reload()
+        page.wait_for_selector(".cm-content")
+        page.wait_for_function(f"({top})() > 100")
+        assert page.evaluate("() => document.querySelector('.editor-wrap').cmEditorView.state.selection.main.head") == want
+        page.get_by_role("button", name="Bookmarks").click()
+        assert page.locator(".item.bookmark input").input_value() == "Here"
+        browser.close()
+        assert errors == []

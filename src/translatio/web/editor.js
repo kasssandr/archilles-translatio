@@ -102,7 +102,7 @@ const syntaxPlugin = ViewPlugin.fromClass(class {
 // ----- findings and notes ----------------------------------------------------
 
 const setItems = StateEffect.define();
-const SYMBOL = { error: "!", hint: "i", note: "✎", question: "?" };
+const SYMBOL = { error: "!", hint: "i", note: "✎", question: "?", bookmark: "⚑" };
 
 class Bubble extends WidgetType {
   constructor(item) { super(); this.item = item; }
@@ -228,7 +228,7 @@ const markupKeys = [
 
 // ----- the editor ------------------------------------------------------------
 
-export function createEditor(parent, { doc = "", onChange, onBubble, onScroll, onNote } = {}) {
+export function createEditor(parent, { doc = "", onChange, onBubble, onScroll, onNote, onSelect, onBookmark } = {}) {
   const spell = new Compartment();   // the browser's spelling check, off unless asked for
   const view = new EditorView({
     parent,
@@ -239,11 +239,15 @@ export function createEditor(parent, { doc = "", onChange, onBubble, onScroll, o
         keymap.of([...markupKeys,
           // a note on the selection, as in Word and Google Docs
           { key: "Mod-Alt-m", run: () => { if (onNote) onNote(); return !!onNote; }, preventDefault: true },
+          { key: "Mod-Alt-b", run: () => { if (onBookmark) onBookmark(); return !!onBookmark; }, preventDefault: true },
           ...defaultKeymap, ...historyKeymap, ...searchKeymap]),
         EditorView.lineWrapping, EditorView.perLineTextDirection.of(true),
         syntaxPlugin, itemsField, flashField, tips,
         spell.of(EditorView.contentAttributes.of({ spellcheck: "false" })),
-        EditorView.updateListener.of((u) => { if (u.docChanged && onChange) onChange(u); }),
+        EditorView.updateListener.of((u) => {
+          if (u.docChanged && onChange) onChange(u);
+          if (u.selectionSet && onSelect) onSelect(u);
+        }),
         EditorView.domEventHandlers({
           mousedown(ev) {
             const b = ev.target.closest && ev.target.closest(".bubble");
@@ -271,6 +275,18 @@ export function createEditor(parent, { doc = "", onChange, onBubble, onScroll, o
         ? { spellcheck: "true", lang: lang || "", autocorrect: "off", autocapitalize: "off" } : { spellcheck: "false" })) });
     },
     selection() { const r = view.state.selection.main; return { from: r.from, to: r.to }; },
+    // the first character at the top of the view: where one is reading
+    topPos() {
+      const r = view.scrollDOM.getBoundingClientRect(), c = view.contentDOM.getBoundingClientRect();
+      const at = view.posAtCoords({ x: c.left + 4, y: Math.max(r.top, c.top) + 4 }, false);
+      return Math.max(0, Math.min(at ?? 0, view.state.doc.length));
+    },
+    // back to a place: that character at the top of the view, the cursor where it was
+    goTo(pos, cursor = pos) {
+      const len = view.state.doc.length;
+      pos = Math.max(0, Math.min(pos, len)); cursor = Math.max(0, Math.min(cursor, len));
+      view.dispatch({ selection: { anchor: cursor }, effects: EditorView.scrollIntoView(pos, { y: "start", yMargin: 4 }) });
+    },
     reveal(from, to = from) {
       view.dispatch({ selection: { anchor: from }, effects: [EditorView.scrollIntoView(from, { y: "center" }),
         flashEffect.of([from, Math.max(to, from + 1)])] });

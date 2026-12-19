@@ -540,7 +540,7 @@ async function reviewView(p, stage) {
   }
 
   // the editor
-  let sha = data.sha, findings = data.findings, notes = data.notes, versions = data.versions;
+  let sha = data.sha, findings = data.findings, notes = data.notes, versions = data.versions, bookmarks = data.bookmarks || [];
   let layout = [], dirty = false, saving = null, saveTimer = null, layoutTimer = null;
   const ed = createEditor(edWrap, {
     doc: data.text,
@@ -548,10 +548,35 @@ async function reviewView(p, stage) {
       dirty = true; status.textContent = t("unsaved"); clearTimeout(saveTimer); saveTimer = setTimeout(save, 1200);
       if (parallel) { clearTimeout(spanTimer); spanTimer = setTimeout(refreshSpans, 400); }
     },
-    onBubble: (id) => { const n = notes.find((x) => x.id === id); showTab(n ? "notes" : "findings", id); },
-    onScroll: () => syncFrom("editor"),
+    onBubble: (id) => { showTab(notes.some((x) => x.id === id) ? "notes" : bookmarks.some((x) => x.id === id) ? "bookmarks" : "findings", id); },
+    onScroll: () => { syncFrom("editor"); lastSoon(); },
+    onSelect: () => lastSoon(),
     onNote: () => addNote(),
+    onBookmark: () => addBookmark(),
   });
+
+  // Where one stopped: the top of the view and the cursor, kept in the project
+  // two seconds after the last move and when the view or the tab is left.
+  // Offsets count in the saved text; while a change waits, the position waits too.
+  let lastTimer = null, lastSent = null;
+  function lastNow(leaving = false) {
+    clearTimeout(lastTimer);
+    if (!leaving && (dirty || saving)) { lastTimer = setTimeout(lastNow, 2000); return; }
+    const body = { pos: ed.topPos(), cursor: ed.selection().from };
+    const key = `${body.pos}:${body.cursor}`;
+    if (key === lastSent) return;
+    lastSent = key;
+    const url = `/api/projects/${pid}/text/${stage}/last`;
+    // a closing tab only lets a request go that was asked to outlive it
+    if (leaving) fetch(url, { method: "PUT", keepalive: true, body: JSON.stringify(body),
+      headers: { "X-Translatio": "1", "Content-Type": "application/json" } }).catch(() => {});
+    else api.put(url, body).catch(() => { lastSent = null; });
+  }
+  const lastSoon = () => { clearTimeout(lastTimer); lastTimer = setTimeout(lastNow, 2000); };
+  const onHide = () => { if (document.visibilityState === "hidden") lastNow(true); };
+  const onPageHide = () => lastNow(true);
+  document.addEventListener("visibilitychange", onHide);
+  window.addEventListener("pagehide", onPageHide);
   status.textContent = t("edit_hint_short");
 
   // The type of the text: size, leading, the gap between paragraphs and the
@@ -642,6 +667,8 @@ async function reviewView(p, stage) {
       text: finding(f), label: f.level === "error" ? "!" : "i" }));
     for (const n of notes) if (n.span && n.status === "open")
       its.push({ id: n.id, from: n.span[0], to: n.span[1], kind: n.kind, text: n.text + (n.answer ? ` — ${n.answer}` : ""), label: t(n.kind === "question" ? "question_from" : "note_title", { who: n.author || "" }) });
+    for (const b of bookmarks)
+      its.push({ id: b.id, from: b.pos, to: b.pos, kind: "bookmark", text: b.label || b.anchor.quote || "", label: t("bookmark") });
     return its;
   }
   function refreshCounts(c) { counts.textContent = c && c.pages != null ? t("counts", c) : ""; }
@@ -655,7 +682,7 @@ async function reviewView(p, stage) {
     dirty = false; status.textContent = t("saving");
     saving = api.put(`/api/projects/${pid}/text/${stage}`, { text, sha }).then((r) => {
       sha = r.sha;
-      if (ed.text() === text) { findings = r.findings; notes = r.notes; ed.setItems(items()); renderTab(); refreshCounts(r.counts); }
+      if (ed.text() === text) { findings = r.findings; notes = r.notes; bookmarks = r.bookmarks || bookmarks; ed.setItems(items()); renderTab(); refreshCounts(r.counts); }
       status.textContent = dirty ? t("unsaved") : t("all_saved");
       clearTimeout(layoutTimer); layoutTimer = setTimeout(loadLayout, 2500);
     }).catch(async (e) => {
@@ -666,7 +693,7 @@ async function reviewView(p, stage) {
   async function flush() { clearTimeout(saveTimer); await save(); if (saving) await saving; }
   async function reload() {
     const d = await api.get(`/api/projects/${pid}/text/${stage}`);
-    sha = d.sha; findings = d.findings; notes = d.notes; versions = d.versions;
+    sha = d.sha; findings = d.findings; notes = d.notes; versions = d.versions; bookmarks = d.bookmarks || [];
     if (d.text !== ed.text()) ed.setDoc(d.text);
     dirty = false; status.textContent = t("all_saved");
     ed.setItems(items()); renderTab(); refreshCounts(d.counts); loadLayout();
@@ -688,7 +715,15 @@ async function reviewView(p, stage) {
   // coupled scrolling: against the page images (by the paragraphs' place on
   // the page) or, in stage 4, against the source text paragraph by paragraph
   async function loadLayout() { try { layout = await api.get(`/api/projects/${pid}/layout?stage=${stage}`); } catch (e) { layout = []; } }
-  loadLayout();
+  const firstLayout = loadLayout();
+  // back to where one stopped last time; the pages follow once their layout is known
+  if (data.last) {
+    requestAnimationFrame(() => {
+      ed.goTo(data.last.pos, data.last.cursor ?? data.last.pos);
+      lastSent = `${ed.topPos()}:${ed.selection().from}`;
+      firstLayout.then(() => requestAnimationFrame(() => resync()));
+    });
+  }
   let parallelOn = false, parallelLayout = [], curPar = null;
   let lockUntil = 0, lockBy = "";
   const lay = () => (parallelOn ? parallelLayout : layout);
@@ -892,6 +927,7 @@ async function reviewView(p, stage) {
   // buttons
   headBtns.append(...[
     h("button", { onclick: addNote, title: keysFor(t("note_key")) }, t("note_add")),
+    h("button", { class: "bookmark-btn", onclick: () => addBookmark(), title: keysFor(t("bookmark_key")), "aria-label": t("bookmark_add") }, "⚑"),
     stage === "master" && !noPages ? h("button", { onclick: correctionDialog }, t("correction")) : null,
     h("button", { onclick: holdVersion, title: t("hold_version") }, t("hold_version")),
     typeWrap,
@@ -905,6 +941,15 @@ async function reviewView(p, stage) {
       const r = await api.post(`/api/projects/${pid}/text/${stage}/commit`, { label: "" });
       versions = r.versions; renderTab();
       toast(r.version ? t("held", { n: r.version }) : t("nothing_to_hold"));
+    } catch (e) { fail(e); }
+  }
+
+  async function addBookmark() {
+    try {
+      await flush();
+      const b = await api.post(`/api/projects/${pid}/bookmarks`, { stage, pos: ed.selection().from });
+      await reload(); showTab("bookmarks", b.id);
+      toast(t("bookmark_set"));
     } catch (e) { fail(e); }
   }
 
@@ -1409,7 +1454,8 @@ async function reviewView(p, stage) {
   function renderTab(focusId) {
     tabsBar.innerHTML = "";
     const openNotes = notes.filter((n) => n.status === "open").length;
-    const tabList = [["findings", t("tab_findings"), findings.length], ["notes", t("tab_notes"), openNotes], ["versions", t("tab_versions"), versions.length]];
+    const tabList = [["findings", t("tab_findings"), findings.length], ["notes", t("tab_notes"), openNotes],
+      ["bookmarks", t("tab_bookmarks"), bookmarks.length], ["versions", t("tab_versions"), versions.length]];
     if (stage === "preparation") tabList.unshift(["prep", t("tab_passages"), plan ? plan.passages.length : 0]);
     for (const [k, label, count] of tabList)
       tabsBar.append(h("button", { class: tab === k ? "on" : "", onclick: () => showTab(k) }, label, h("span", { class: "badge" }, count)));
@@ -1436,6 +1482,21 @@ async function reviewView(p, stage) {
           h("div", { class: "row" },
             h("button", { onclick: (e) => { e.stopPropagation(); api.patch(`/api/projects/${pid}/notes/${n.id}`, { status: n.status === "open" ? "done" : "open" }).then(reload).catch(fail); } }, n.status === "open" ? t("done") : t("reopen")),
             h("button", { class: "ghost", onclick: (e) => { e.stopPropagation(); api.del(`/api/projects/${pid}/notes/${n.id}`).then(reload).catch(fail); } }, t("delete")))));
+      }
+    } else if (tab === "bookmarks") {
+      sideBody.append(h("div", { class: "row" }, h("button", { onclick: () => addBookmark(), title: keysFor(t("bookmark_key")) }, "⚑ " + t("bookmark_add"))));
+      if (!bookmarks.length) sideBody.append(h("p", { class: "empty" }, keysFor(t("no_bookmarks"))));
+      for (const b of bookmarks) {
+        const label = h("input", { class: "bm-label", placeholder: t("bookmark_label"), value: b.label || "",
+          onclick: (e) => e.stopPropagation(), onkeydown: (e) => { if (e.key === "Enter") e.target.blur(); },
+          onchange: (e) => api.patch(`/api/projects/${pid}/bookmarks/${b.id}`, { label: e.target.value })
+            .then((r) => { b.label = r.label; ed.setItems(items()); }).catch(fail) });
+        sideBody.append(h("div", { class: `item bookmark${b.found ? "" : " lost"}`, id: `i-${b.id}`, onclick: () => ed.reveal(b.pos) },
+          h("div", { class: "where" }, t("page_short", { page: pageLabelAt(text, b.pos) ?? t("line") }),
+            b.found ? "" : ` · ${t("bookmark_moved")}`, b.anchor.quote ? ` · „${b.anchor.quote.slice(0, 40)}“` : ""),
+          label,
+          h("div", { class: "row" },
+            h("button", { class: "ghost", onclick: (e) => { e.stopPropagation(); api.del(`/api/projects/${pid}/bookmarks/${b.id}`).then(reload).catch(fail); } }, t("delete")))));
       }
     } else {
       api.get(`/api/projects/${pid}`).then((pp) => {
@@ -1473,7 +1534,9 @@ async function reviewView(p, stage) {
   cleanup = async () => {
     window.removeEventListener("focus", onFocus); io.disconnect(); ro.disconnect(); edRo.disconnect();
     document.removeEventListener("click", closeType);
+    document.removeEventListener("visibilitychange", onHide); window.removeEventListener("pagehide", onPageHide);
     await flush();
+    lastNow(true);
   };
 }
 

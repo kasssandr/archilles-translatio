@@ -165,6 +165,9 @@ h2 { font-size: 15px; font-weight: 600; margin: 24px 0 10px; }
 .item.hint { border-left: 3px solid var(--hint); }
 .item.note { border-left: 3px solid var(--note); }
 .item.question { border-left: 3px solid var(--question); }
+.item.bookmark { border-left: 3px solid var(--accent); }
+.item.bookmark input.bm-label { width: 100%; margin: 4px 0; }
+.item.bookmark.lost .where { color: var(--muted); font-style: italic; }
 .item.closed { opacity: .5; }
 .item .row { display: flex; gap: 6px; margin-top: 6px; }
 .item .row button { padding: 2px 8px; font-size: 12px; }
@@ -209,6 +212,7 @@ h2 { font-size: 15px; font-weight: 600; margin: 24px 0 10px; }
 .bubble.hint { background: var(--hint); color: var(--panel); }
 .bubble.note { background: var(--note); color: var(--panel); }
 .bubble.question { background: var(--question); color: var(--panel); }
+.bubble.bookmark { background: var(--accent); color: var(--accent-text); border-radius: 2px; }
 .cm-editor .cm-tooltip { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius); }
 .cm-editor .cm-panels { background: var(--panel-2); color: var(--text); border-color: var(--line); }
 .cm-editor .cm-panels input, .cm-editor .cm-panels button { background: var(--panel); color: var(--text); border: 1px solid var(--line); background-image: none; }

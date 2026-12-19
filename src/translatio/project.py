@@ -8,6 +8,7 @@ Everything lives as readable files in the project's folder::
     preparation/      the source text, versioned the same way; plan.json, briefing.md
     translation/      the translation, versioned the same way; run.json
     notes.json        notes and questions, each with an anchor
+    places.json       the last position in each stage's text and the bookmarks
     log.jsonl         what happened when
 
 Versions are never overwritten. The working copy ``current.md`` is the file
@@ -505,6 +506,97 @@ class Project:
     def delete_note(self, note_id: str) -> None:
         with self.lock:
             self._save_notes([n for n in self.notes() if n["id"] != note_id])
+
+    # ----- last position and bookmarks -----------------------------------
+    # Where one stopped reading or correcting, and the places one marked to come
+    # back to. Kept apart from the notes: neither Claude's help nor a correction
+    # reads them. Each has an anchor, as a note has, and the bare offset beside
+    # it for when the words at the place are gone.
+
+    def _places_path(self) -> Path:
+        return self.dir / "places.json"
+
+    def _places(self) -> dict:
+        p = self._places_path()
+        data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+        return {"last": data.get("last", {}), "bookmarks": data.get("bookmarks", [])}
+
+    def _save_places(self, data: dict) -> None:
+        tmp = self._places_path().with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(self._places_path())
+
+    @staticmethod
+    def _place_anchor(text: str, pos: int) -> dict:
+        """An anchor for a point: the words from there on, to the end of the line
+        or some forty characters."""
+        pos = max(0, min(pos, len(text)))
+        end = text.find("\n", pos)
+        end = min(pos + 40, len(text) if end < 0 else end)
+        return {**anchors.make(text, pos, end), "pos": pos} if end > pos else \
+            {"page": anchors.page_at(text, pos), "quote": "", "occ": 0, "pos": pos}
+
+    @staticmethod
+    def _place_of(text: str, anchor: dict) -> int:
+        span = anchors.resolve(text, anchor)
+        return span[0] if span else max(0, min(int(anchor.get("pos", 0)), len(text)))
+
+    def set_last_position(self, stage: str, text: str, pos: int, cursor: int | None = None) -> None:
+        with self.lock:
+            data = self._places()
+            place = self._place_anchor(text, pos)
+            if cursor is not None:
+                place["cursor"] = cursor - place["pos"]
+            data["last"][stage] = {**place, "at": now()}
+            self._save_places(data)
+
+    def last_position(self, stage: str, text: str) -> dict | None:
+        """Where the stage's text was left: ``pos`` the top of the view, ``cursor``
+        the cursor, both offsets in ``text``."""
+        place = self._places()["last"].get(stage)
+        if not place:
+            return None
+        pos = self._place_of(text, place)
+        out = {"pos": pos, "at": place.get("at")}
+        if "cursor" in place:
+            out["cursor"] = max(0, min(pos + int(place["cursor"]), len(text)))
+        return out
+
+    def add_bookmark(self, stage: str, text: str, pos: int, label: str = "") -> dict:
+        with self.lock:
+            data = self._places()
+            mark = {"id": uuid.uuid4().hex[:10], "stage": stage, "label": label.strip()[:200],
+                    "anchor": self._place_anchor(text, pos), "created": now()}
+            data["bookmarks"].append(mark)
+            self._save_places(data)
+            return mark
+
+    def update_bookmark(self, mark_id: str, label: str) -> dict:
+        with self.lock:
+            data = self._places()
+            for m in data["bookmarks"]:
+                if m["id"] == mark_id:
+                    m["label"] = label.strip()[:200]
+                    self._save_places(data)
+                    return m
+            raise ProjectError(f"no bookmark {mark_id}")
+
+    def delete_bookmark(self, mark_id: str) -> None:
+        with self.lock:
+            data = self._places()
+            data["bookmarks"] = [m for m in data["bookmarks"] if m["id"] != mark_id]
+            self._save_places(data)
+
+    def placed_bookmarks(self, stage: str, text: str) -> list[dict]:
+        """The stage's bookmarks in the order of the text, each with its offset
+        ``pos`` and whether its words were found again (``found``)."""
+        out = []
+        for m in self._places()["bookmarks"]:
+            if m["stage"] != stage:
+                continue
+            span = anchors.resolve(text, m["anchor"])
+            out.append({**m, "pos": span[0] if span else self._place_of(text, m["anchor"]), "found": bool(span)})
+        return sorted(out, key=lambda m: m["pos"])
 
     def placed_notes(self, stage: str, text: str) -> list[dict]:
         """The stage's notes with their place in ``text`` (``None`` if orphaned)."""
