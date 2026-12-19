@@ -85,11 +85,19 @@ project, so that the project stays the one place a text is kept:
 ```
 translatio new Essay.md --from it --to de        # a project; Essay.md.pagination.json beside it comes along
 translatio new Essay.md --pdf Essay.pdf --read   # … and the master's first version at once
+translatio new --calibre 4711 --from en --to de  # a project from a title of your Calibre library
 translatio put essay-… translation Essay.de.md --close --tool "…" --models "…"
 translatio show essay-…                          # stages, versions, folder
 translatio note essay-… "Notes 12–14 still missing"  # the work note
 translatio list
 ```
+
+With `--calibre` the original is taken from the Calibre library of the settings, by the
+title's id: a PDF if it has one (it brings the page images), else EPUB, DOCX, Markdown, text
+or Kindle; `--format` names another. Title and author come from Calibre, and the project
+names the title, so the colophon can cite it. The same is `POST /api/projects/calibre` for a
+tool that drives the running Translatio, and `GET /api/calibre/{id}` says which formats a
+title has.
 
 `put` hands a text in to the master, the preparation or the translation as a new version;
 with `--close` the stage is closed and the next on the project's way opens. A translation

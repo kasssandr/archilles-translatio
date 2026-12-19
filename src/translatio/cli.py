@@ -112,7 +112,24 @@ def _note(args) -> int:
 def _new(args) -> int:
     from translatio import calibre, pipeline, readers, settings
     from translatio.project import Project, ProjectError
-    src = Path(args.file)
+    library = settings.calibre_library()
+    book = None
+    if args.calibre is not None:
+        if args.file:
+            raise SystemExit("give a file or --calibre, not both")
+        if library is None:
+            raise SystemExit("no Calibre library is set: choose it in the settings first")
+        book = calibre.book(library, args.calibre)
+        if book is None:
+            raise SystemExit(f"no Calibre title {args.calibre}")
+        try:
+            src = calibre.source(library, args.calibre, args.format)
+        except LookupError as e:
+            raise SystemExit(str(e))
+    elif not args.file:
+        raise SystemExit("give the original's file, or --calibre with a Calibre id")
+    else:
+        src = Path(args.file)
     if not src.is_file():
         raise SystemExit(f"no file {src}")
     if not src.name.lower().endswith(readers.ACCEPTED):
@@ -120,7 +137,8 @@ def _new(args) -> int:
     meta = {k: v for k, v in (("title", args.title), ("author", args.author), ("year", args.year),
                               ("published_in", args.published_in), ("source_lang", args.source),
                               ("target_lang", args.target)) if v}
-    p = Project.create(settings.root(), src.name, src.read_bytes(), origin=f"file:{src.resolve()}", meta=meta)
+    origin = f"calibre:{book['id']}" if book else f"file:{src.resolve()}"
+    p = Project.create(settings.root(), src.name, src.read_bytes(), origin=origin, meta=meta)
     # A bundle's sidecar and PDF lie beside its text under its name.
     pagination = args.pagination or next((str(c) for c in (src.with_name(src.name + ".pagination.json"),)
                                           if c.is_file() and not args.no_bundle), None)
@@ -131,8 +149,9 @@ def _new(args) -> int:
             except (OSError, ProjectError) as e:
                 print(f"  not taken: {extra}: {e}", file=sys.stderr)
     pipeline.take_metadata(p)
-    library = settings.calibre_library()
-    if library:
+    if book:
+        p.set_calibre(book, fill=True)
+    elif library:
         try:
             found = calibre.candidates(library, src.name)
         except Exception:                           # a locked library never stops a project
@@ -206,7 +225,10 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("list", help="the projects, each with its open stage")
 
     n = sub.add_parser("new", help="a project from a file on disk")
-    n.add_argument("file", help="the original: PDF, EPUB, DOCX, Markdown (a bundle's text) …")
+    n.add_argument("file", nargs="?", help="the original: PDF, EPUB, DOCX, Markdown (a bundle's text) …")
+    n.add_argument("--calibre", type=int, metavar="ID",
+                   help="instead of a file: the title of this id in the Calibre library of the settings")
+    n.add_argument("--format", help="with --calibre: the format to take (default: PDF, then EPUB, DOCX, …)")
     n.add_argument("--pagination", help="the pagination sidecar (default: FILE.pagination.json beside it)")
     n.add_argument("--pdf", help="the PDF with the original's pages, for an original without them")
     n.add_argument("--no-bundle", action="store_true", help="do not look for a sidecar beside the file")

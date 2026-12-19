@@ -102,3 +102,81 @@ def test_calibre_tells_what_a_citation_needs(env):
     con.close()
     assert calibre.details(lib, 7) == {"year": "1983", "publisher": "Thorbecke", "doi": "10.1000/xyz"}
     assert calibre.details(lib, 8) == {}                 # Calibre's "unknown" is the year 101
+
+
+# ----- a project begun from a Calibre id ------------------------------------
+
+def _library_with_files(path):
+    """A library whose titles have folders and files, as Calibre keeps them."""
+    lib = _library(path)
+    con = sqlite3.connect(lib / "metadata.db")
+    con.executescript("""
+        ALTER TABLE books ADD COLUMN path TEXT;
+        UPDATE books SET path = 'Ann Author/Kingship in the Frankish Realm (7)' WHERE id = 7;
+        UPDATE books SET path = 'Ann Author/Twin B (9)' WHERE id = 9;
+        INSERT INTO data VALUES (5, 7, 'EPUB', 'Kingship in the Frankish - Ann Author'),
+                                (6, 7, 'ORIGINAL_EPUB', 'Kingship in the Frankish - Ann Author');
+    """)
+    con.commit()
+    con.close()
+    folder = lib / "Ann Author" / "Kingship in the Frankish Realm (7)"
+    folder.mkdir(parents=True)
+    make_pdf(folder / "Kingship in the Frankish - Ann Author.pdf")
+    (folder / "Kingship in the Frankish - Ann Author.epub").write_bytes(b"not read here")
+    (lib / "Ann Author" / "Twin B (9)").mkdir(parents=True)  # its files are listed, not there
+    return lib
+
+
+@pytest.fixture()
+def filed_library(env):
+    from translatio import settings
+    lib = _library_with_files(env / "calibre")
+    settings.save({"calibre_library": str(lib)})
+    return lib
+
+
+def test_formats_name_only_the_files_that_are_there(env):
+    from translatio import calibre
+    lib = _library_with_files(env / "calibre")
+    assert sorted(calibre.formats(lib, 7)) == ["EPUB", "PDF"]
+    assert calibre.formats(lib, 9) == {}
+    assert calibre.source(lib, 7).suffix == ".pdf"               # a PDF first: it brings its pages
+    assert calibre.source(lib, 7, "epub").suffix == ".epub"
+    with pytest.raises(LookupError, match="no DOCX"):
+        calibre.source(lib, 7, "docx")
+    with pytest.raises(LookupError, match="nothing Translatio reads"):
+        calibre.source(lib, 9)
+
+
+def test_a_project_begins_from_a_calibre_id(client, env, filed_library):
+    info = client.get("/api/calibre/7").json()
+    assert info["title"] == "Kingship in the Frankish Realm" and info["formats"] == ["EPUB", "PDF"]
+    r = client.post("/api/projects/calibre", json={"id": 7, "source_lang": "en", "target_lang": "de"})
+    assert r.status_code == 200, r.text
+    p = r.json()
+    assert p["original"]["calibre_id"] == 7
+    assert p["original"]["file"].endswith(".pdf")
+    assert p["title"] == "Kingship in the Frankish Realm"
+    assert p["author"] == "Ann Author & Bea Second"
+    assert (p["source_lang"], p["target_lang"]) == ("en", "de")
+
+
+def test_a_calibre_id_without_a_file_or_library_is_refused(client, env, filed_library):
+    from translatio import settings
+    assert client.post("/api/projects/calibre", json={"id": 99}).status_code == 404
+    assert "nothing Translatio reads" in client.post("/api/projects/calibre", json={"id": 9}).text
+    settings.save({"calibre_library": ""})
+    assert client.post("/api/projects/calibre", json={"id": 7}).status_code == 409
+
+
+def test_the_terminal_begins_from_a_calibre_id(env, filed_library, capsys):
+    from translatio import cli, settings
+    from translatio.project import Project
+    assert cli.main(["new", "--calibre", "7", "--format", "pdf", "--from", "en", "--to", "de"]) == 0
+    (p,) = Project.list(settings.root())
+    assert p.data["original"]["calibre_id"] == 7
+    assert p.data["title"] == "Kingship in the Frankish Realm"
+    with pytest.raises(SystemExit, match="no Calibre title 99"):
+        cli.main(["new", "--calibre", "99"])
+    with pytest.raises(SystemExit, match="not both"):
+        cli.main(["new", "x.pdf", "--calibre", "7"])

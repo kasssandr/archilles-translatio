@@ -163,6 +163,49 @@ async def create_project(file: UploadFile = File(...), meta: str = Form("{}"),
     return p.summary()
 
 
+class FromCalibre(BaseModel):
+    id: int
+    format: str | None = None
+    source_lang: str | None = None
+    target_lang: str | None = None
+
+
+def _library() -> Path:
+    library = settings.calibre_library()
+    if library is None:
+        raise HTTPException(409, "no Calibre library is set: choose it in the settings first")
+    return library
+
+
+@app.get("/api/calibre/{book_id}")
+def calibre_title(book_id: int):
+    """A Calibre title and the formats a project could begin from."""
+    library = _library()
+    found = calibre.book(library, book_id)
+    if found is None:
+        raise HTTPException(404, f"no Calibre title {book_id}")
+    return {**found, "formats": sorted(calibre.formats(library, book_id))}
+
+
+@app.post("/api/projects/calibre")
+def create_project_from_calibre(body: FromCalibre):
+    """A new project from a title of the Calibre library, named by its id:
+    the format asked for, or the first Translatio prefers that the title has."""
+    library = _library()
+    book = calibre.book(library, body.id)
+    if book is None:
+        raise HTTPException(404, f"no Calibre title {body.id}")
+    try:
+        src = calibre.source(library, body.id, body.format)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    meta = {k: v for k, v in (("source_lang", body.source_lang), ("target_lang", body.target_lang)) if v}
+    p = Project.create(settings.root(), src.name, src.read_bytes(), origin=f"calibre:{body.id}", meta=meta)
+    pipeline.take_metadata(p)
+    p.set_calibre(book, fill=True)
+    return p.summary()
+
+
 @app.post("/api/projects/{pid}/attach")
 async def attach(pid: str, file: UploadFile = File(...)):
     """A file of the bundle given after the original: its pagination sidecar
