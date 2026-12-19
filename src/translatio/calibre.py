@@ -69,3 +69,44 @@ def book(library: Path, book_id: int) -> dict | None:
     with closing(_connect(library)) as con:
         found = _describe(con, [int(book_id)])
     return found[0] if found else None
+
+
+# The order in which a title's formats are taken as a project's original when
+# none is named: a PDF brings its pages (the master stage shows them beside
+# the text), then the formats that bring clean text, then Kindle by way of
+# Calibre's own converter.
+PREFERRED = ("PDF", "EPUB", "DOCX", "MD", "MARKDOWN", "TXT", "AZW3", "AZW", "MOBI")
+
+
+def formats(library: Path, book_id: int) -> dict[str, Path]:
+    """The files Calibre keeps for a title, by format (upper case), each with
+    its path in the library. Only files that are there are named."""
+    with closing(_connect(library)) as con:
+        row = con.execute("SELECT path FROM books WHERE id = ?", (int(book_id),)).fetchone()
+        if row is None:
+            return {}
+        folder = Path(library) / row[0]
+        out = {}
+        for fmt, name in con.execute("SELECT format, name FROM data WHERE book = ?", (int(book_id),)):
+            path = folder / f"{name}.{fmt.lower()}"
+            if path.is_file():
+                out[fmt.upper()] = path
+        return out
+
+
+def source(library: Path, book_id: int, fmt: str | None = None) -> Path:
+    """The file of a Calibre title a project begins from: the format asked
+    for, or the first of PREFERRED the title has. Raises LookupError, with
+    what the title holds, where there is none to take."""
+    found = formats(library, book_id)
+    if fmt:
+        fmt = fmt.upper().lstrip(".")
+        if fmt not in found:
+            have = ", ".join(sorted(found)) or "no files"
+            raise LookupError(f"Calibre title {book_id} has no {fmt} ({have})")
+        return found[fmt]
+    for want in PREFERRED:
+        if want in found:
+            return found[want]
+    have = ", ".join(sorted(found)) or "no files"
+    raise LookupError(f"Calibre title {book_id} has nothing Translatio reads ({have})")
