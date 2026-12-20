@@ -63,7 +63,10 @@ async def _local_only(request: Request, call_next):
 @app.exception_handler(ProjectError)
 async def _project_error(_req: Request, exc: ProjectError):
     from fastapi.responses import JSONResponse
-    return JSONResponse({"detail": str(exc)}, status_code=409)
+    body = {"detail": str(exc)}
+    if getattr(exc, "rescued", None):
+        body["rescued"] = exc.rescued        # a refused save's text, held as this version
+    return JSONResponse(body, status_code=409)
 
 
 @app.exception_handler(glossary.GlossaryError)

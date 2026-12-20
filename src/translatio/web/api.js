@@ -9,10 +9,11 @@ async function call(method, path, body, isForm) {
   }
   const r = await fetch(path, opts);
   if (!r.ok) {
-    let msg = r.statusText;
-    try { msg = (await r.json()).detail || msg; } catch (_) { /* not JSON */ }
+    let msg = r.statusText, data = null;
+    try { data = await r.json(); msg = data.detail || msg; } catch (_) { /* not JSON */ }
     const err = new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
     err.status = r.status;
+    err.data = data;
     throw err;
   }
   return r.json();

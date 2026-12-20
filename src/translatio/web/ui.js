@@ -16,13 +16,13 @@ export function h(tag, attrs = {}, ...kids) {
 }
 
 let toastTimer;
-export function toast(msg, isError) {
+export function toast(msg, isError, ms) {
   const el = document.getElementById("toast");
   el.textContent = msg;
   el.className = "toast" + (isError ? " err" : "");
   el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (el.hidden = true), isError ? 6000 : 2600);
+  toastTimer = setTimeout(() => (el.hidden = true), ms || (isError ? 6000 : 2600));
 }
 
 export function fail(e) { console.error(e); toast(`${t("error")}: ${e.message || e}`, true); }

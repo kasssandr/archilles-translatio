@@ -724,7 +724,12 @@ async function reviewView(p, stage) {
       status.textContent = dirty ? t("unsaved") : t("all_saved");
       clearTimeout(layoutTimer); layoutTimer = setTimeout(loadLayout, 2500);
     }).catch(async (e) => {
-      if (e.status === 409) { toast(e.message, true); await reload(); } else { dirty = true; fail(e); }
+      // Refused because the text changed meanwhile: the server held what was typed as a version.
+      if (e.status === 409) {
+        const n = e.data && e.data.rescued;
+        toast(n ? t("conflict_held", { n }) : t("conflict_reloaded"), true, 15000);
+        await reload();
+      } else { dirty = true; fail(e); }
     }).finally(() => { saving = null; });
     await saving;
   }

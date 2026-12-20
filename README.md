@@ -33,7 +33,8 @@ stamps) and your own notes sit in the text as underlines with a small bubble. A 
 read a page image and propose corrections; you accept or refuse each change. Every round
 leaves a version; nothing is overwritten. The working copy is a plain Markdown file, so you
 may also edit it in any other editor; Translatio takes such a change in as a version of
-its own.
+its own, after holding what you had typed here since the last version. A save refused
+because the text changed meanwhile, in another window or by a run, is held as a version too.
 
 The translation may also be made in the
 [Archillator](https://github.com/kasssandr/archillator), which translates in the browser with

@@ -137,12 +137,17 @@ def prepare(project: Project) -> int:
 
 
 def master_moved(project: Project) -> bool:
-    """The master was closed again after the source text was made from it, or
-    changed after its close."""
+    """The master was closed again with another text after the source text was
+    made from it, or changed after its close. A later version with the same
+    text, a restored one or one that repeats it, moves nothing."""
     vs = project.versions(STAGE)
     made_from = next((v.get("master") for v in vs if v.get("master")), None)
     closed = project.stage("master").get("closed_version")
-    return bool(made_from and closed and (closed != made_from or project.amended("master")))
+    if not (made_from and closed):
+        return False
+    if project.amended("master"):
+        return True
+    return closed != made_from and project.version_sha("master", closed) != project.version_sha("master", made_from)
 
 
 # ----- the model's search -----------------------------------------------------
