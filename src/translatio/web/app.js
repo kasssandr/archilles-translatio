@@ -207,7 +207,7 @@ async function projectsView() {
         if (n !== looked) return;
         found.textContent = [b.title, b.authors].filter(Boolean).join(" · ");
         fmt.replaceChildren(...b.formats.map((f) => h("option", { value: f }, f)));
-        const pref = ["PDF", "EPUB", "DOCX", "MD", "MARKDOWN", "TXT", "AZW3", "AZW", "MOBI"].find((f) => b.formats.includes(f));
+        const pref = ["MD", "MARKDOWN", "PDF", "EPUB", "DOCX", "TXT", "AZW3", "AZW", "MOBI"].find((f) => b.formats.includes(f));
         if (pref) fmt.value = pref;
         fmt.hidden = !b.formats.length;
         make.disabled = !pref;

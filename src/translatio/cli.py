@@ -139,10 +139,17 @@ def _new(args) -> int:
                               ("target_lang", args.target)) if v}
     origin = f"calibre:{book['id']}" if book else f"file:{src.resolve()}"
     p = Project.create(settings.root(), src.name, src.read_bytes(), origin=origin, meta=meta)
-    # A bundle's sidecar and PDF lie beside its text under its name.
-    pagination = args.pagination or next((str(c) for c in (src.with_name(src.name + ".pagination.json"),)
-                                          if c.is_file() and not args.no_bundle), None)
-    for extra in (pagination, args.pdf):
+    # A bundle's sidecar and PDF lie beside its text under its name; a
+    # Scriptor master in Calibre has them in the title's folder.
+    found = {}
+    if not args.no_bundle:
+        if book:
+            found = {("pagination" if c.suffix == ".json" else "pdf"): str(c)
+                     for c in calibre.bundle(library, book["id"], src)}
+        elif (c := src.with_name(src.name + ".pagination.json")).is_file():
+            found["pagination"] = str(c)
+    pagination = args.pagination or found.get("pagination")
+    for extra in (pagination, args.pdf or found.get("pdf")):
         if extra:
             try:
                 print(f"  {p.attach(Path(extra).name, Path(extra).read_bytes())}: {Path(extra).name}")
@@ -228,7 +235,7 @@ def main(argv: list[str] | None = None) -> int:
     n.add_argument("file", nargs="?", help="the original: PDF, EPUB, DOCX, Markdown (a bundle's text) …")
     n.add_argument("--calibre", type=int, metavar="ID",
                    help="instead of a file: the title of this id in the Calibre library of the settings")
-    n.add_argument("--format", help="with --calibre: the format to take (default: PDF, then EPUB, DOCX, …)")
+    n.add_argument("--format", help="with --calibre: the format to take (default: a Scriptor master (MD), then PDF, EPUB, DOCX, …)")
     n.add_argument("--pagination", help="the pagination sidecar (default: FILE.pagination.json beside it)")
     n.add_argument("--pdf", help="the PDF with the original's pages, for an original without them")
     n.add_argument("--no-bundle", action="store_true", help="do not look for a sidecar beside the file")

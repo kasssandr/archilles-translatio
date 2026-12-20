@@ -180,3 +180,52 @@ def test_the_terminal_begins_from_a_calibre_id(env, filed_library, capsys):
         cli.main(["new", "--calibre", "99"])
     with pytest.raises(SystemExit, match="not both"):
         cli.main(["new", "x.pdf", "--calibre", "7"])
+
+
+def _master_in(lib):
+    """Title 8 as Scriptor's release leaves it: the master, its sidecar in
+    data/, and the PDF with the pages."""
+    con = sqlite3.connect(lib / "metadata.db")
+    con.executescript("""
+        UPDATE books SET path = 'Ann Author/Twin A (8)' WHERE id = 8;
+        INSERT INTO data VALUES (7, 8, 'MD', 'Twin - Ann Author');
+    """)
+    con.commit()
+    con.close()
+    folder = lib / "Ann Author" / "Twin A (8)"
+    (folder / "data").mkdir(parents=True)
+    (folder / "Twin - Ann Author.md").write_text("---\ntitle: Twin A\n---\n\n[p. 1]\n\nText.\n", encoding="utf-8")
+    (folder / "data" / "Twin - Ann Author.md.pagination.json").write_text('{"pages": []}', encoding="utf-8")
+    make_pdf(folder / "Twin - Ann Author.pdf")
+    return folder
+
+
+def test_a_scriptor_master_comes_first_with_its_sidecar_and_pdf(env, filed_library):
+    from translatio import calibre
+    folder = _master_in(filed_library)
+    src = calibre.source(filed_library, 8)
+    assert src.suffix == ".md"
+    assert calibre.bundle(filed_library, 8, src) == [folder / "data" / "Twin - Ann Author.md.pagination.json",
+                                                    folder / "Twin - Ann Author.pdf"]
+    assert calibre.bundle(filed_library, 8, calibre.source(filed_library, 8, "pdf")) == []
+
+
+def test_a_project_from_a_calibre_master_takes_the_bundle(client, env, filed_library):
+    from translatio import settings
+    from translatio.project import Project
+    _master_in(filed_library)
+    p = client.post("/api/projects/calibre", json={"id": 8}).json()
+    assert p["original"]["file"].endswith(".md")
+    assert p["original"]["pdf"] == "Twin - Ann Author.pdf"
+    (proj,) = Project.list(settings.root())
+    assert (proj.dir / "master" / "pagination.json").read_text(encoding="utf-8") == '{"pages": []}'
+
+
+def test_the_terminal_takes_a_calibre_master_with_its_bundle(env, filed_library):
+    from translatio import cli, settings
+    from translatio.project import Project
+    _master_in(filed_library)
+    assert cli.main(["new", "--calibre", "8"]) == 0
+    (p,) = Project.list(settings.root())
+    assert p.data["original"]["file"].endswith(".md") and p.data["original"]["pdf"] == "Twin - Ann Author.pdf"
+    assert (p.dir / "master" / "pagination.json").is_file()

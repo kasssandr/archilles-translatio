@@ -201,6 +201,11 @@ def create_project_from_calibre(body: FromCalibre):
         raise HTTPException(404, str(e))
     meta = {k: v for k, v in (("source_lang", body.source_lang), ("target_lang", body.target_lang)) if v}
     p = Project.create(settings.root(), src.name, src.read_bytes(), origin=f"calibre:{body.id}", meta=meta)
+    for extra in calibre.bundle(library, body.id, src):     # a Scriptor master's sidecar and PDF
+        try:
+            p.attach(extra.name, extra.read_bytes())
+        except (OSError, ProjectError) as e:
+            p.log("attach_refused", file=extra.name, reason=str(e))
     pipeline.take_metadata(p)
     p.set_calibre(book, fill=True)
     return p.summary()

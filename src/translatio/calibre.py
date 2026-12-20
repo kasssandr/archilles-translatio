@@ -72,10 +72,12 @@ def book(library: Path, book_id: int) -> dict | None:
 
 
 # The order in which a title's formats are taken as a project's original when
-# none is named: a PDF brings its pages (the master stage shows them beside
-# the text), then the formats that bring clean text, then Kindle by way of
-# Calibre's own converter.
-PREFERRED = ("PDF", "EPUB", "DOCX", "MD", "MARKDOWN", "TXT", "AZW3", "AZW", "MOBI")
+# none is named: a Scriptor master (Markdown) first, as the work on it is
+# done, and it brings its sidecar and the PDF with its pages (bundle); then a
+# PDF, which brings its pages (the master stage shows them beside the text),
+# then the formats that bring clean text, then Kindle by way of Calibre's own
+# converter.
+PREFERRED = ("MD", "MARKDOWN", "PDF", "EPUB", "DOCX", "TXT", "AZW3", "AZW", "MOBI")
 
 
 def formats(library: Path, book_id: int) -> dict[str, Path]:
@@ -110,3 +112,16 @@ def source(library: Path, book_id: int, fmt: str | None = None) -> Path:
             return found[want]
     have = ", ".join(sorted(found)) or "no files"
     raise LookupError(f"Calibre title {book_id} has nothing Translatio reads ({have})")
+
+
+def bundle(library: Path, book_id: int, src: Path) -> list[Path]:
+    """What a Scriptor master taken from Calibre carries beside it: its
+    pagination sidecar, which Scriptor's release puts in the title's
+    ``data/`` folder (or beside the text), and the title's PDF with the
+    pages. Nothing for an original that is no Markdown."""
+    if src.suffix.lower() not in (".md", ".markdown"):
+        return []
+    side = src.name + ".pagination.json"
+    out = [c for c in (src.parent / "data" / side, src.with_name(side)) if c.is_file()][:1]
+    pdf = formats(library, book_id).get("PDF")
+    return out + ([pdf] if pdf else [])
