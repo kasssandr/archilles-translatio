@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+import time
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -341,14 +342,39 @@ class Save(BaseModel):
     sha: str | None = None
 
 
+def _saved(p: Project, stage: str, text: str, new_sha: str) -> dict:
+    side = pipeline.sidecar(p) if stage == "master" else None
+    return {"sha": new_sha, "findings": _findings(p, stage, text, side),
+            "counts": checks.counts(text), "notes": p.placed_notes(stage, text),
+            "bookmarks": p.placed_bookmarks(stage, text)}
+
+
 @app.put("/api/projects/{pid}/text/{stage}")
 def put_text(pid: str, stage: str, body: Save):
     p = _project(pid)
     new_sha = p.save_working(_versioned(stage), body.text.replace("\r\n", "\n"), body.sha)
-    side = pipeline.sidecar(p) if stage == "master" else None
-    return {"sha": new_sha, "findings": _findings(p, stage, body.text, side),
-            "counts": checks.counts(body.text), "notes": p.placed_notes(stage, body.text),
-            "bookmarks": p.placed_bookmarks(stage, body.text)}
+    return _saved(p, stage, body.text, new_sha)
+
+
+class Change(BaseModel):
+    sha: str
+    start: int
+    end: int
+    insert: str = ""
+
+
+@app.put("/api/projects/{pid}/text/{stage}/change")
+def put_change(pid: str, stage: str, body: Change):
+    """The last edit of a tab being closed, sent as a change (``Project.save_change``).
+    A save sent just before may land after it: wait for that up to three seconds."""
+    s = _versioned(stage)
+    for _ in range(30):
+        p = _project(pid)
+        new_sha = p.save_change(s, body.sha, body.start, body.end, body.insert)
+        if new_sha:
+            return _saved(p, stage, p.working_text(s), new_sha)
+        time.sleep(0.1)
+    raise ProjectError("the working copy changed meanwhile; reload")
 
 
 class Commit(BaseModel):

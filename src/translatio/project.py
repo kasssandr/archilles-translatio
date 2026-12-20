@@ -468,6 +468,22 @@ class Project:
             self._write_working(s, text)
             return self.data["working"][s]["sha"]
 
+    def save_change(self, s: str, base_sha: str, start: int, end: int, insert: str) -> str | None:
+        """Save an edit sent as a change to the text whose hash is ``base_sha``
+        rather than as the whole text: what a tab being closed can still send,
+        since a request that outlives its page carries at most 64 KB. Offsets
+        count characters. ``None`` while the working copy holds another text,
+        as long as a save sent just before has not landed."""
+        with self.lock:
+            self.check_external(s)
+            text = self.working_text(s)
+            if sha(text) != base_sha:
+                return None
+            if not 0 <= start <= end <= len(text):
+                raise ProjectError("the change lies outside the text")
+            self._write_working(s, text[:start] + insert.replace("\r\n", "\n") + text[end:])
+            return self.data["working"][s]["sha"]
+
     def _hold_refused(self, s: str, text: str) -> int | None:
         """Hold the text of a refused save as a version, leaving the working
         copy as it is; nothing if a version or the working copy has it."""

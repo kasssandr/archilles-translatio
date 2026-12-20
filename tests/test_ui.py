@@ -830,3 +830,100 @@ def test_last_position_and_bookmarks(server, client, env, engine):
         assert page.locator(".item.bookmark input").input_value() == "Here"
         browser.close()
         assert errors == []
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_hand_work_is_kept_when_leaving_and_asked_before_deleting(server, client, env, engine):
+    pdf = make_pdf(env / "s.pdf")
+    pid = client.post("/api/projects", files={"file": ("Sample.pdf", pdf.read_bytes())},
+                      data={"meta": "{}"}).json()["id"]
+    wait(client, client.post(f"/api/projects/{pid}/scriptor").json()["id"])
+    text = client.get(f"/api/projects/{pid}/text/master").json()["text"]
+    i = text.index("temple")
+    client.post(f"/api/projects/{pid}/notes", json={"stage": "master", "text": "Keep me", "start": i, "end": i + 6})
+
+    with pw_api.sync_playwright() as pw:
+        try:
+            browser = getattr(pw, engine).launch()
+        except Exception as e:  # browser not installed here
+            pytest.skip(f"{engine} not available: {e}")
+        page = browser.new_page(viewport={"width": 1400, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("localStorage.setItem('translatio.lang','en')")
+        page.goto(f"{server}/#/p/{pid}/master")
+        page.wait_for_selector(".cm-content")
+
+        # the change from one text to another counts characters as the server does
+        got = page.evaluate("""async () => {
+            const { changeOf } = await import('/static/app.js');
+            return [changeOf('𝔊od and 𝔐an', '𝔊od or 𝔐an'), changeOf('a𝔊b', 'a𝔐b'), changeOf('abc', 'abc')];
+        }""")
+        assert got == [{"start": 4, "end": 7, "insert": "or"}, {"start": 1, "end": 2, "insert": "𝔐"},
+                       {"start": 3, "end": 3, "insert": ""}]
+
+        # deleting a note asks first; "Cancel" keeps it
+        page.get_by_role("button", name="Notes").click()
+        page.wait_for_selector(".item.note")
+        page.locator(".item.note").get_by_role("button", name="Delete").click()
+        page.wait_for_selector(".modal-back:not([hidden])")
+        page.locator(".modal").get_by_role("button", name="Cancel").click()
+        assert len(client.get(f"/api/projects/{pid}/text/master").json()["notes"]) == 1
+        page.locator(".item.note").get_by_role("button", name="Delete").click()
+        page.locator(".modal").get_by_role("button", name="Delete").click()
+        page.wait_for_selector(".item.note", state="detached")
+        assert client.get(f"/api/projects/{pid}/text/master").json()["notes"] == []
+
+        # typed and left at once, before the save would have come: the edit is kept
+        page.evaluate("""() => {
+            const v = document.querySelector('.editor-wrap').cmEditorView;
+            const i = v.state.doc.toString().indexOf('temple');
+            v.dispatch({changes: {from: i, insert: 'weathered '}});
+        }""")
+        page.goto(f"{server}/api/info")
+        for _ in range(50):
+            if "weathered temple" in client.get(f"/api/projects/{pid}/text/master").json()["text"]:
+                break
+            time.sleep(0.1)
+        assert "weathered temple" in client.get(f"/api/projects/{pid}/text/master").json()["text"]
+        browser.close()
+        assert errors == []
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_an_agents_work_behind_a_changed_text_is_shown_to_carry_over(server, client, env, engine):
+    from translatio import proposals, settings
+    from translatio.project import Project, sha
+    pid = client.post("/api/projects", files={"file": ("a.md", b"# A\n\nText.\n\nMore text.\n", "text/markdown")}).json()["id"]
+    wait(client, client.post(f"/api/projects/{pid}/scriptor").json()["id"])
+    p = Project(settings.root() / pid)
+    start = p.working_text("master")
+    proposals.save(p, "master", sha(start), start.replace("More text.", "More text, by the agent."),
+                   author="claude", label="Claude", session="s1", base_text=start)
+    cur = client.get(f"/api/projects/{pid}/text/master").json()
+    client.put(f"/api/projects/{pid}/text/master", json={"text": cur["text"] + "\nAdded.\n", "sha": cur["sha"]})
+
+    with pw_api.sync_playwright() as pw:
+        try:
+            browser = getattr(pw, engine).launch()
+        except Exception as e:
+            pytest.skip(f"{engine} not available: {e}")
+        page = browser.new_page(viewport={"width": 1400, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("localStorage.setItem('translatio.lang','en')")
+        page.goto(f"{server}/#/p/{pid}/master")
+        page.wait_for_selector(".cm-content")
+        page.locator("#assist-btn").click()
+        page.wait_for_selector(".assist .a-proposal")
+        assert "no longer fits" in page.locator(".assist .a-proposal").inner_text()
+        page.locator(".assist").get_by_role("button", name="Review…", exact=True).click()
+        page.wait_for_selector(".modal .hunk")
+        # what the agent changed, against the text it started from; to copy, not to apply
+        assert page.locator(".modal .hunk").count() == 1 and "by the agent" in page.locator(".modal .hunk ins").inner_text()
+        assert page.locator(".modal input[type=checkbox]").count() == 0
+        assert page.locator(".modal").get_by_role("button", name="Accept all").count() == 0
+        assert page.locator(".modal").get_by_role("button", name="Copy Claude's whole text").count() == 1
+        page.locator(".modal").get_by_role("button", name="Close", exact=True).click()
+        browser.close()
+        assert errors == []

@@ -57,11 +57,19 @@ def load(project: Project, pid: str) -> dict:
 
 
 def review(project: Project, pid: str) -> dict:
+    """The proposal's changes to the working copy. A stale one no longer fits
+    it: where the proposal kept the text it was made from (``base_text``, an
+    agent's), its changes are shown against that, with both texts, so that they
+    can be carried over by hand."""
     prop = load(project, pid)
     base = project.working_text(prop["stage"])
     stale = sha(base) != prop["base_sha"]
-    hunks = [] if stale else diffing.diff(base, prop["text"])
-    return {**{k: v for k, v in prop.items() if k != "text"}, "stale": stale, "hunks": hunks}
+    out = {k: v for k, v in prop.items() if k not in ("text", "base_text")}
+    if not stale:
+        return {**out, "stale": False, "hunks": diffing.diff(base, prop["text"])}
+    start = prop.get("base_text")
+    hunks = diffing.diff(start, prop["text"]) if start is not None else []
+    return {**out, "stale": True, "hunks": hunks, "text": prop["text"], "base_text": start}
 
 
 def apply(project: Project, pid: str, accept: list[int] | None) -> dict:
