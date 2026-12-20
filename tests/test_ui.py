@@ -106,6 +106,10 @@ def test_type_of_the_text_is_set_and_kept_per_book(server, client, env, engine):
         return { fs: parseFloat(getComputedStyle(c).fontSize), lh: parseFloat(getComputedStyle(line).lineHeight),
                  gap: gap.getBoundingClientRect().height, w: c.getBoundingClientRect().width,
                  right: c.getBoundingClientRect().right, edge: edge.getBoundingClientRect().left + 4 }; }"""
+    # The edge is placed in the next frame, and a headless browser may give
+    # none for most of a second after the text comes: wait for it to sit.
+    edge_placed = """() => { const e = document.querySelector('.text-edge'), c = document.querySelector('.cm-content');
+        return !!e.style.left && Math.abs(e.getBoundingClientRect().left + 4 - c.getBoundingClientRect().right) < 3; }"""
 
     with pw_api.sync_playwright() as pw:
         try:
@@ -118,6 +122,7 @@ def test_type_of_the_text_is_set_and_kept_per_book(server, client, env, engine):
         page.add_init_script("localStorage.setItem('translatio.lang','en'); localStorage.setItem('translatio.side','false')")
         page.goto(f"{server}/#/p/{pid}/master")
         page.wait_for_selector(".cm-content .t-gap")
+        page.wait_for_function(edge_placed)
         m = page.evaluate(metrics)
         assert m["fs"] == 15 and abs(m["gap"] - m["lh"]) < 1.5          # standard: a blank line is a full line
         assert abs(m["edge"] - m["right"]) < 3                         # the edge sits at the text's right edge
@@ -129,6 +134,7 @@ def test_type_of_the_text_is_set_and_kept_per_book(server, client, env, engine):
         box.locator("input").nth(2).fill("0.25")
         page.wait_for_function("() => parseFloat(getComputedStyle(document.querySelector('.cm-content')).fontSize) === 18")
         page.wait_for_timeout(200)
+        page.wait_for_function(edge_placed)
         m = page.evaluate(metrics)
         assert m["lh"] == 36 and abs(m["gap"] - 9) < 1.5
         page.mouse.click(5, 880)                                         # a click elsewhere closes the box
