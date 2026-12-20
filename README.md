@@ -93,8 +93,9 @@ translatio list
 ```
 
 With `--calibre` the original is taken from the Calibre library of the settings, by the
-title's id: a PDF if it has one (it brings the page images), else EPUB, DOCX, Markdown, text
-or Kindle; `--format` names another. Title and author come from Calibre, and the project
+title's id: a Scriptor master (Markdown) if it has one, with its pagination sidecar from the
+title's `data/` folder and the title's PDF with the pages; else a PDF (it brings the page
+images), else EPUB, DOCX, text or Kindle; `--format` names another. Title and author come from Calibre, and the project
 names the title, so the colophon can cite it. The same is `POST /api/projects/calibre` for a
 tool that drives the running Translatio, and `GET /api/calibre/{id}` says which formats a
 title has.
