@@ -1,7 +1,9 @@
-"""Hand edits are not lost: neither to a change made outside Translatio nor to
-a save refused because the text changed meanwhile."""
+"""Hand edits are not lost: neither to a change made outside Translatio, nor to
+a save refused because the text changed meanwhile, nor to a tab closed right
+after typing. (An agent's work behind a changed text: test_assist.)"""
 
 import json
+import time
 
 import pytest
 
@@ -130,3 +132,58 @@ def test_the_editor_learns_which_version_holds_its_refused_text(client, env):
     after = client.get(f"/api/projects/{pid}/text/master").json()
     assert after["text"] == HEAD + "One, here.\n"
     assert after["versions"][-1]["label"] == "kept from a refused save"
+
+
+# ----- a tab being closed -----------------------------------------------------
+# A request that outlives its page carries at most 64 KB, so the editor sends
+# the change since the text the server holds, not the whole text.
+
+def test_a_change_is_saved_against_the_text_it_was_made_from(project):
+    from translatio.project import ProjectError, sha
+    p = project
+    base = HEAD + "One.\n"
+    i = base.index("One.") + 3
+
+    new = p.save_change("master", sha(base), i, i, ", typed")
+
+    assert p.working_text("master") == HEAD + "One, typed.\n" and new == sha(HEAD + "One, typed.\n")
+    assert p.save_change("master", sha(base), i, i, ", again") is None      # made from another text
+    with pytest.raises(ProjectError):
+        p.save_change("master", new, 0, 10_000, "")
+
+
+def test_a_change_counts_characters_as_the_server_does(project):
+    from translatio.project import sha
+    p = project
+    base = HEAD + "𝔊od and 𝔐an.\n"                                 # outside the basic plane
+    p.save_working("master", base)
+    i = base.index("and")
+
+    p.save_change("master", sha(base), i, i + 3, "or")
+
+    assert p.working_text("master") == HEAD + "𝔊od or 𝔐an.\n"
+
+
+def test_a_change_waits_for_the_save_sent_before_it(project, monkeypatch):
+    import threading
+    from translatio import app as appmod
+    from translatio.project import ProjectError, sha
+    p = project
+    pid = p.dir.name
+    monkeypatch.setattr(appmod.settings, "root", lambda: p.dir.parent)
+    sent = HEAD + "One, sent.\n"                                     # a save still under way
+    i = sent.index("sent") + 4
+    body = appmod.Change(sha=sha(sent), start=i, end=i, insert=" and typed")
+    got = {}
+    th = threading.Thread(target=lambda: got.update(r=appmod.put_change(pid, "master", body)))
+    th.start()
+    time.sleep(0.3)
+    p.save_working("master", sent)                                  # lands after the change
+    th.join(5)
+
+    assert got["r"]["sha"] == sha(HEAD + "One, sent and typed.\n")
+    assert p.working_text("master") == HEAD + "One, sent and typed.\n"
+
+    monkeypatch.setattr(appmod.time, "sleep", lambda s: None)       # one that never lands
+    with pytest.raises(ProjectError):
+        appmod.put_change(pid, "master", appmod.Change(sha=sha("other"), start=0, end=0, insert="x"))

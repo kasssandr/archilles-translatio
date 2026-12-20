@@ -35,6 +35,10 @@ leaves a version; nothing is overwritten. The working copy is a plain Markdown f
 may also edit it in any other editor; Translatio takes such a change in as a version of
 its own, after holding what you had typed here since the last version. A save refused
 because the text changed meanwhile, in another window or by a run, is held as a version too.
+Closing the tab or reloading right after typing loses nothing: the last edit goes out as the
+page closes. Deleting a note or a bookmark asks first. When the text changed while an agent
+worked on its draft, its work is kept as a proposal that no longer fits, showing what it
+changed, to be carried over by hand.
 
 The translation may also be made in the
 [Archillator](https://github.com/kasssandr/archillator), which translates in the browser with

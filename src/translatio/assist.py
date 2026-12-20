@@ -24,6 +24,7 @@ Kept in the project::
     assist/sessions.json      the conversations: id, agent, the agent's own id, stage, title, dates
     assist/draft-<stage>.md   the draft of a stage's text
     assist/drafts.json        each draft's base: the checksum of the working copy it was copied from
+    <stage>/proposals/draft-base.md   that working copy itself, to show an agent's changes once the text moved on
 """
 
 from __future__ import annotations
@@ -129,6 +130,13 @@ def draft_path(project: Project, stage: str) -> Path:
     return _dir(project) / f"draft-{stage}.md"
 
 
+def draft_base_path(project: Project, stage: str) -> Path:
+    """The text the draft was made from: what the agent changed shows against it,
+    also once the working copy has moved on. Kept with the stage's proposals,
+    out of the agent's folder, so that it is not taken for a draft."""
+    return proposals._dir(project, stage) / "draft-base.md"
+
+
 def _drafts(project: Project) -> dict:
     p = project.dir / "assist" / "drafts.json"
     return json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
@@ -166,6 +174,7 @@ def prepare_draft(project: Project, stage: str, sid: str) -> dict | None:
         prop = _open_proposal(project, stage, sid, base_sha)
         text = prop["text"] if prop else base
         path.write_text(text, encoding="utf-8", newline="\n")
+        draft_base_path(project, stage).write_text(base, encoding="utf-8", newline="\n")
         drafts[stage] = {"base_sha": base_sha, "draft_sha": sha(text), "session": sid,
                          "from_proposal": prop["id"] if prop else None, "at": now()}
         _save_drafts(project, drafts)
@@ -185,7 +194,10 @@ def draft_state(project: Project, stage: str) -> dict:
 
 def collect(project: Project, stage: str, model: str = "") -> dict | None:
     """Offer what the agent changed in the draft as a proposal. Returns the
-    proposal's id and its number of changes, or ``None`` where nothing changed."""
+    proposal's id, its number of changes and whether it is ``stale``, or ``None``
+    where nothing changed. When the text changed while the agent worked, the
+    work is kept all the same, as a proposal that no longer fits: to be looked
+    at and carried over by hand, not applied, and not lost to the next turn."""
     with project.lock:
         known = _drafts(project).get(stage)
         path = draft_path(project, stage)
@@ -195,9 +207,14 @@ def collect(project: Project, stage: str, model: str = "") -> dict | None:
         if sha(text) == known["draft_sha"]:
             return None
         base = project.working_text(stage)
-        if sha(base) != known["base_sha"]:
-            raise ProjectError("the text changed while the agent worked on the draft; ask again")
-        if text == base:
+        stale = sha(base) != known["base_sha"]
+        start = base
+        if stale:
+            bp = draft_base_path(project, stage)
+            start = bp.read_text(encoding="utf-8") if bp.is_file() else None
+            if start is not None and sha(start) != known["base_sha"]:
+                start = None                 # a draft made before the base was kept
+        if text == start:
             return None
         sid = known.get("session")
         try:
@@ -205,14 +222,16 @@ def collect(project: Project, stage: str, model: str = "") -> dict | None:
         except ProjectError:
             agent = agents.get(None)
         for prop in proposals.open_ones(project, stage):
-            if prop.get("author") in AUTHORS and prop.get("session") == sid:
+            if prop.get("author") in AUTHORS and prop.get("session") == sid and prop["base_sha"] == known["base_sha"]:
                 proposals.discard(project, prop["id"])      # this one holds all of it
+        extra = {"base_text": start} if start is not None else {}
         prop = proposals.save(project, stage, known["base_sha"], text, author=agent.id, label=agent.name,
-                              session=sid, model=model or None)
+                              session=sid, model=model or None, **extra)
         drafts = _drafts(project)
         drafts[stage] = {**known, "draft_sha": sha(text), "from_proposal": prop["id"]}
         _save_drafts(project, drafts)
-        return {"proposal": prop["id"], "changes": len(diffing.diff(base, text))}
+        return {"proposal": prop["id"], "changes": len(diffing.diff(start, text)) if start is not None else None,
+                "stale": stale}
 
 
 # ----- what the agent is told ------------------------------------------------

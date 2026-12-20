@@ -135,7 +135,7 @@ def test_a_draft_changed_in_the_terminal_is_kept_for_the_next_turn(client, env, 
     assert r["changes"] == 2
 
 
-def test_a_draft_behind_a_changed_text_is_not_offered(client, env, claude, monkeypatch):
+def test_a_draft_behind_a_changed_text_is_kept_to_be_carried_over_by_hand(client, env, claude, monkeypatch):
     from translatio import settings
     pid = _project(client)
     sid = _turn(client, pid, "look at it")["result"]["session"]
@@ -143,11 +143,24 @@ def test_a_draft_behind_a_changed_text_is_not_offered(client, env, claude, monke
         m.setattr(claude.subprocess, "Popen", lambda args, **kw: None)
         client.post(f"/api/projects/{pid}/assist/sessions/{sid}/terminal")
     draft = settings.root() / pid / "assist" / "draft-master.md"
-    draft.write_text("# changed\n", encoding="utf-8", newline="\n")
+    started = draft.read_text(encoding="utf-8")
+    draft.write_text(started.replace("More text.", "More text, by the agent."), encoding="utf-8", newline="\n")
     cur = client.get(f"/api/projects/{pid}/text/master").json()
     client.put(f"/api/projects/{pid}/text/master", json={"text": cur["text"] + "\nAdded.\n", "sha": cur["sha"]})
     assert client.get(f"/api/projects/{pid}/assist?stage=master").json()["draft"]["stale"]
-    assert client.post(f"/api/projects/{pid}/assist/collect", json={"stage": "master"}).status_code == 409
+
+    got = client.post(f"/api/projects/{pid}/assist/collect", json={"stage": "master"}).json()
+
+    # kept, though it no longer fits: what the agent changed, against the text it started from
+    assert got["proposal"] and got["stale"] and got["changes"] == 1
+    review = client.get(f"/api/projects/{pid}/proposals/{got['proposal']}").json()
+    assert review["stale"] and review["base_text"] == started and "by the agent" in review["text"]
+    assert len(review["hunks"]) == 1 and "by the agent" in review["hunks"][0]["new"]
+    assert client.post(f"/api/projects/{pid}/proposals/{got['proposal']}/apply", json={"accept": None}).status_code == 409
+    # the next turn in the conversation leaves it where it is
+    _turn(client, pid, "CORRECT it", session=sid)
+    open_ = [p["id"] for p in client.get(f"/api/projects/{pid}/assist?stage=master").json()["proposals"]]
+    assert got["proposal"] in open_ and len(open_) == 2
 
 
 def test_claude_asks_before_large_work_and_stops_at_the_limit(client, env, claude):

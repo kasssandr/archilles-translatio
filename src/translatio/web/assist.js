@@ -149,14 +149,14 @@ async function render() {
     back.append(h("div", { class: "a-proposal" },
       h("span", {}, stale ? t("assist_proposal_stale", P) : t(n === 1 ? "assist_proposal_1" : "assist_proposal", { ...P, n })),
       h("span", { class: "spacer" }),
-      !stale && hooks && hooks.openProposal ? h("button", { class: "small", onclick: () => hooks.openProposal(pr.id) }, t("assist_review")) : null,
+      hooks && hooks.openProposal ? h("button", { class: "small", onclick: () => hooks.openProposal(pr.id) }, t("assist_review")) : null,
       !stale ? h("button", { class: "small primary", onclick: () => acceptAll(pr.id) }, t("accept_all")) : null,
       h("button", { class: "small ghost", onclick: () => discard(pr.id) }, t("discard"))));
   }
   if (state.draft && state.draft.changed && !running) {
     back.append(h("div", { class: "a-proposal" },
       h("span", {}, t(state.draft.stale ? "assist_draft_stale" : "assist_draft_changed", W)), h("span", { class: "spacer" }),
-      state.draft.stale ? null : h("button", { class: "small primary", onclick: fetchDraft }, t("assist_fetch"))));
+      h("button", { class: "small primary", onclick: fetchDraft }, t("assist_fetch"))));
   }
   if (back.childNodes.length) panel.append(back);
 
@@ -222,7 +222,8 @@ function follow(job) {
     if (fromRecord.length) live = null;
     if (hooks && hooks.reload) { try { await hooks.reload(); } catch (e) { fail(e); } }
     await refresh(false);
-    if (j.result && j.result.proposal && hooks && hooks.openProposal) toast(t(j.result.changes === 1 ? "assist_proposal_1" : "assist_proposal", { ...W, n: j.result.changes }));
+    if (j.result && j.result.proposal && j.result.stale) toast(t("assist_held_stale", W), true, 15000);
+    else if (j.result && j.result.proposal && hooks && hooks.openProposal) toast(t(j.result.changes === 1 ? "assist_proposal_1" : "assist_proposal", { ...W, n: j.result.changes }));
   });
 }
 

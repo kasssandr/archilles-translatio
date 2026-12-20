@@ -5,6 +5,35 @@ import { h, toast, fail, modal, follow, fmt } from "./ui.js";
 import { createEditor } from "./editor.js";
 import { agentWords, assistFollow, assistChanged, assistInfo, isAgent, setAssistHooks, toggleAssist } from "./assist.js";
 
+// The change from text a to text b as one replaced stretch, its offsets in
+// characters as the server counts them (code points, not UTF-16 units).
+const isHigh = (c) => c >= 0xd800 && c <= 0xdbff, isLow = (c) => c >= 0xdc00 && c <= 0xdfff;
+function points(s, i) { let n = i; for (let k = 0; k < i; k++) if (isLow(s.charCodeAt(k))) n--; return n; }
+export function changeOf(a, b) {
+  const n = Math.min(a.length, b.length);
+  let i = 0;
+  while (i < n && a.charCodeAt(i) === b.charCodeAt(i)) i++;
+  if (i > 0 && isHigh(a.charCodeAt(i - 1))) i--;
+  let j = 0;
+  while (j < n - i && a.charCodeAt(a.length - 1 - j) === b.charCodeAt(b.length - 1 - j)) j++;
+  if (j > 0 && isLow(a.charCodeAt(a.length - j))) j--;
+  return { start: points(a, i), end: points(a, a.length - j), insert: b.slice(i, b.length - j) };
+}
+// The text's hash as the server makes it (SHA-256 of its UTF-8); null where the
+// browser offers no hashing (a page not served from this computer).
+function hashOf(text) {
+  if (!(window.crypto && crypto.subtle)) return Promise.resolve(null);
+  return crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))
+    .then((b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join(""), () => null);
+}
+// Deleting cannot be undone: ask first, naming what goes.
+function askDelete(question, what, then) {
+  modal((close) => h("div", {}, h("p", {}, question), what ? h("p", { class: "muted" }, `„${what.slice(0, 120)}“`) : null,
+    h("div", { class: "actions" },
+      h("button", { class: "primary", onclick: () => { close(); then(); } }, t("delete")),
+      h("button", { onclick: close }, t("cancel")))));
+}
+
 const STAGES = ["intake", "master", "preparation", "translation", "production"];
 const PROVIDER_NAMES = { gemini: "Gemini", anthropic: "Anthropic", openai: "OpenAI-compatible", deepl: "DeepL" };
 const KINDS = ["person", "place", "people", "god", "work", "term", "other"];
@@ -580,6 +609,8 @@ async function reviewView(p, stage) {
   // the editor
   let sha = data.sha, findings = data.findings, notes = data.notes, versions = data.versions, bookmarks = data.bookmarks || [];
   let layout = [], dirty = false, saving = null, saveTimer = null, layoutTimer = null;
+  // the text the server holds (its hash is sha), and the text of a save under way with its hash
+  let savedText = data.text, sendingText = null, sendingSha = null;
   const ed = createEditor(edWrap, {
     doc: data.text,
     onChange: () => {
@@ -611,8 +642,8 @@ async function reviewView(p, stage) {
     else api.put(url, body).catch(() => { lastSent = null; });
   }
   const lastSoon = () => { clearTimeout(lastTimer); lastTimer = setTimeout(lastNow, 2000); };
-  const onHide = () => { if (document.visibilityState === "hidden") lastNow(true); };
-  const onPageHide = () => lastNow(true);
+  const onHide = () => { if (document.visibilityState === "hidden") { saveLeaving(); lastNow(true); } };
+  const onPageHide = () => { saveLeaving(); lastNow(true); };
   document.addEventListener("visibilitychange", onHide);
   window.addEventListener("pagehide", onPageHide);
   status.textContent = t("edit_hint_short");
@@ -718,8 +749,17 @@ async function reviewView(p, stage) {
     if (saving) { await saving; if (!dirty) return; }
     const text = ed.text();
     dirty = false; status.textContent = t("saving");
-    saving = api.put(`/api/projects/${pid}/text/${stage}`, { text, sha }).then((r) => {
-      sha = r.sha;
+    sending(text);
+    saving = settled(text, api.put(`/api/projects/${pid}/text/${stage}`, { text, sha }));
+    await saving;
+  }
+  function sending(text) {
+    sendingText = text; sendingSha = null;
+    hashOf(text).then((x) => { if (sendingText === text) sendingSha = x; });
+  }
+  function settled(text, req) {
+    const p = req.then((r) => {
+      sha = r.sha; savedText = text;
       if (ed.text() === text) { findings = r.findings; notes = r.notes; bookmarks = r.bookmarks || bookmarks; ed.setItems(items()); renderTab(); refreshCounts(r.counts); }
       status.textContent = dirty ? t("unsaved") : t("all_saved");
       clearTimeout(layoutTimer); layoutTimer = setTimeout(loadLayout, 2500);
@@ -730,8 +770,29 @@ async function reviewView(p, stage) {
         toast(n ? t("conflict_held", { n }) : t("conflict_reloaded"), true, 15000);
         await reload();
       } else { dirty = true; fail(e); }
-    }).finally(() => { saving = null; });
-    await saving;
+    }).finally(() => { if (saving === p) { saving = null; sendingText = null; } });
+    return p;
+  }
+  // A tab being closed lets only a request go that was asked to outlive it, and
+  // such a request carries at most 64 KB: what goes is the change since the
+  // text the server holds (or a save under way brings), not the whole text.
+  // Where the page lives on (only hidden) and the change does not fit, the
+  // whole text follows as an ordinary save.
+  function saveLeaving() {
+    clearTimeout(saveTimer);
+    if (!dirty) return;
+    const base = saving ? { text: sendingText, sha: sendingSha } : { text: savedText, sha };
+    if (base.text == null || !base.sha) { save(); return; }
+    const text = ed.text();
+    const body = JSON.stringify({ sha: base.sha, ...changeOf(base.text, text) });
+    if (body.length > 60000) { save(); return; }
+    dirty = false; status.textContent = t("saving");
+    const change = () => fetch(`/api/projects/${pid}/text/${stage}/change`, { method: "PUT", keepalive: true, body,
+      headers: { "X-Translatio": "1", "Content-Type": "application/json" } }).then((r) => (r.ok ? r.json() : Promise.reject(r)))
+      .catch(() => api.put(`/api/projects/${pid}/text/${stage}`, { text, sha: base.sha }));
+    const before = saving;
+    sending(text);
+    saving = settled(text, before ? before.then(change, change) : change());
   }
   async function flush() { clearTimeout(saveTimer); await save(); if (saving) await saving; }
   async function reload() {
@@ -1062,15 +1123,20 @@ async function reviewView(p, stage) {
   async function proposalView(propId) {
     await flush();
     const pr = await api.get(`/api/projects/${pid}/proposals/${propId}`);
-    const base = ed.text();
+    // An agent's work behind a changed text: shown against the text it started
+    // from, to be carried over by hand; nothing of it is applied.
+    const held = pr.stale && isAgent(pr.author);
+    const base = held && pr.base_text != null ? pr.base_text : ed.text();
     const checks = new Map();
+    const copy = (s) => navigator.clipboard.writeText(s).then(() => toast(t("copied")), fail);
     modal((close) => {
       const list = h("div", { class: "hunks" });
       for (const hk of pr.hunks) {
-        const cb = h("input", { type: "checkbox", checked: true });
-        checks.set(hk.id, cb);
+        const cb = held ? h("button", { class: "small ghost", title: t("copy_change"), "aria-label": t("copy_change"), onclick: () => copy(hk.new || "") }, "⧉")
+          : h("input", { type: "checkbox", checked: true });
+        if (!held) checks.set(hk.id, cb);
         const before = base.slice(Math.max(0, hk.a[0] - 50), hk.a[0]), after = base.slice(hk.a[1], hk.a[1] + 50);
-        list.append(h("label", { class: "hunk" }, cb, h("div", {},
+        list.append(h(held ? "div" : "label", { class: "hunk" }, cb, h("div", {},
           h("div", { class: "where" }, t("page_short", { page: pageLabelAt(base, hk.a[0]) ?? "–" })),
           h("div", { class: "ctx" }, h("span", { class: "muted" }, "…" + before), hk.old ? h("del", {}, hk.old) : null,
             hk.new ? h("ins", {}, hk.new) : null, h("span", { class: "muted" }, after + "…")))));
@@ -1087,6 +1153,14 @@ async function reviewView(p, stage) {
         } catch (e) { fail(e); }
       };
       const byAgent = isAgent(pr.author), A = agentWords(pr.author);
+      const discard = h("button", { onclick: async () => { await api.post(`/api/projects/${pid}/proposals/${propId}/discard`).catch(fail); close(); assistChanged(); } }, t("discard"));
+      if (held) return h("div", {},
+        h("h2", {}, t("proposal_agent", A)),
+        h("p", { class: "muted" }, t(pr.base_text != null ? "held_stale" : "held_stale_whole", A)),
+        list.childNodes.length ? list : null,
+        h("div", { class: "actions" },
+          h("button", { onclick: () => copy(pr.text) }, t("copy_agent_text", A)),
+          discard, h("button", { class: "ghost", onclick: close }, t("close"))));
       return h("div", {},
         h("h2", {}, t(byAgent ? "proposal_agent" : "proposal_title", A)),
         pr.stale ? h("p", { class: "muted" }, t(byAgent ? "stale_any" : "stale"))
@@ -1098,7 +1172,7 @@ async function reviewView(p, stage) {
         h("div", { class: "actions" },
           h("button", { class: "primary", disabled: pr.stale, onclick: () => settle([...checks].filter(([, c]) => c.checked).map(([id]) => id)) }, t("accept_selected")),
           h("button", { disabled: pr.stale || !pr.hunks.length, onclick: () => settle(null) }, t("accept_all")),
-          h("button", { onclick: async () => { await api.post(`/api/projects/${pid}/proposals/${propId}/discard`).catch(fail); close(); assistChanged(); } }, t("discard")),
+          discard,
           h("button", { class: "ghost", onclick: close }, t("close"))));
     });
   }
@@ -1524,7 +1598,7 @@ async function reviewView(p, stage) {
           n.text, ans,
           h("div", { class: "row" },
             h("button", { onclick: (e) => { e.stopPropagation(); api.patch(`/api/projects/${pid}/notes/${n.id}`, { status: n.status === "open" ? "done" : "open" }).then(reload).catch(fail); } }, n.status === "open" ? t("done") : t("reopen")),
-            h("button", { class: "ghost", onclick: (e) => { e.stopPropagation(); api.del(`/api/projects/${pid}/notes/${n.id}`).then(reload).catch(fail); } }, t("delete")))));
+            h("button", { class: "ghost", onclick: (e) => { e.stopPropagation(); askDelete(t("note_delete_q"), n.text, () => api.del(`/api/projects/${pid}/notes/${n.id}`).then(reload).catch(fail)); } }, t("delete")))));
       }
     } else if (tab === "bookmarks") {
       sideBody.append(h("div", { class: "row" }, h("button", { onclick: () => addBookmark(), title: keysFor(t("bookmark_key")) }, "⚑ " + t("bookmark_add"))));
@@ -1539,7 +1613,7 @@ async function reviewView(p, stage) {
             b.found ? "" : ` · ${t("bookmark_moved")}`, b.anchor.quote ? ` · „${b.anchor.quote.slice(0, 40)}“` : ""),
           label,
           h("div", { class: "row" },
-            h("button", { class: "ghost", onclick: (e) => { e.stopPropagation(); api.del(`/api/projects/${pid}/bookmarks/${b.id}`).then(reload).catch(fail); } }, t("delete")))));
+            h("button", { class: "ghost", onclick: (e) => { e.stopPropagation(); askDelete(t("bookmark_delete_q"), b.label || b.anchor.quote || "", () => api.del(`/api/projects/${pid}/bookmarks/${b.id}`).then(reload).catch(fail)); } }, t("delete")))));
       }
     } else {
       api.get(`/api/projects/${pid}`).then((pp) => {
