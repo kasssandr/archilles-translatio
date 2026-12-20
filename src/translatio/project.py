@@ -4,7 +4,8 @@ Everything lives as readable files in the project's folder::
 
     project.json      metadata, original, languages, state of each stage, work note
     original/         the copy of the original
-    master/           v001.md + v001.json …, current.md (working copy), pagination.json
+    master/           v001.md + v001.json …, current.md (working copy), current.md.last,
+                      pagination.json
     preparation/      the source text, versioned the same way; plan.json, briefing.md
     translation/      the translation, versioned the same way; run.json
     notes.json        notes and questions, each with an anchor
@@ -13,7 +14,9 @@ Everything lives as readable files in the project's folder::
 
 Versions are never overwritten. The working copy ``current.md`` is the file
 one edits, here or in any editor outside; a change made outside is noticed by
-its checksum and taken in as a version of its own.
+its checksum and taken in as a version of its own. ``current.md.last`` keeps
+what Translatio itself last wrote there, so that the hand edits a change made
+outside replaces are held as a version first.
 """
 
 from __future__ import annotations
@@ -57,6 +60,16 @@ def slugify(name: str) -> str:
 
 class ProjectError(Exception):
     pass
+
+
+class SaveConflict(ProjectError):
+    """A save refused because the working copy changed meanwhile. ``rescued``
+    is the version that now holds the refused text, or ``None`` where a
+    version or the working copy held it already."""
+
+    def __init__(self, message: str, rescued: int | None):
+        super().__init__(message)
+        self.rescued = rescued
 
 
 class Project:
@@ -350,18 +363,18 @@ class Project:
     AMENDABLE = ("done", "stale")
 
     def amended(self, s: str) -> bool:
-        """The closed stage's text was changed after it was closed: a version
-        newer than the closed one, or a working copy no version holds yet."""
+        """The closed stage's text was changed after it was closed: its working
+        copy, held as a version or not, is no longer the text it was closed
+        with. The text decides, not the number of versions: one that only
+        holds something aside, such as the text of a refused save, or that
+        repeats the closed text, changes nothing."""
         st = self.stage(s)
         if st["status"] not in self.AMENDABLE or s not in VERSIONED:
             return False
-        vs = self.versions(s)
-        if not vs:
+        if not self.versions(s):
             return False
-        if st.get("closed_version") and vs[-1]["n"] != st["closed_version"]:
-            return True
-        latest = vs[-1].get("sha") or sha(self.read_version(s, vs[-1]["n"]))
-        return sha(self.working_text(s).replace("\r\n", "\n")) != latest
+        closed = self.version_sha(s, st.get("closed_version") or self.latest(s))
+        return sha(self.working_text(s).replace("\r\n", "\n")) != closed
 
     def taken_version(self, s: str) -> int | None:
         """The version of stage ``s`` that the later stages and the products
@@ -397,14 +410,21 @@ class Project:
         v = self.versions(s)
         return v[-1]["n"] if v else None
 
+    def version_sha(self, s: str, n: int) -> str | None:
+        """The checksum of version ``n``, ``None`` if there is no such version."""
+        v = next((v for v in self.versions(s) if v["n"] == n), None)
+        return None if v is None else v.get("sha") or sha(self.read_version(s, n))
+
     def read_version(self, s: str, n: int) -> str:
         p = self._vdir(s) / f"v{n:03d}.md"
         if not p.exists():
             raise ProjectError(f"no version {n} in {s}")
         return p.read_text(encoding="utf-8")
 
-    def add_version(self, s: str, text: str, *, author: str, label: str = "", **extra) -> int:
-        """Store ``text`` as the next version and make it the working copy."""
+    def add_version(self, s: str, text: str, *, author: str, label: str = "",
+                    working: bool = True, **extra) -> int:
+        """Store ``text`` as the next version and, unless ``working`` is false,
+        make it the working copy."""
         with self.lock:
             d = self._vdir(s)
             n = (self.latest(s) or 0) + 1
@@ -412,7 +432,8 @@ class Project:
             meta = {"n": n, "created": now(), "author": author, "label": label,
                     "base": n - 1 if n > 1 else None, "sha": sha(text), **extra}
             (d / f"v{n:03d}.json").write_text(json.dumps(meta, indent=1, ensure_ascii=False), encoding="utf-8")
-            self._write_working(s, text)
+            if working:
+                self._write_working(s, text)
             self.log("version", stage=s, n=n, author=author, label=label)
             return n
 
@@ -421,8 +442,12 @@ class Project:
     def working_path(self, s: str) -> Path:
         return self._vdir(s) / "current.md"
 
+    def _last_written_path(self, s: str) -> Path:
+        return self._vdir(s) / "current.md.last"
+
     def _write_working(self, s: str, text: str) -> None:
         self.working_path(s).write_text(text, encoding="utf-8", newline="\n")
+        self._last_written_path(s).write_text(text, encoding="utf-8", newline="\n")
         self.data["working"][s] = {"sha": sha(text), "saved": now()}
         self.save()
 
@@ -432,14 +457,24 @@ class Project:
 
     def save_working(self, s: str, text: str, expect_sha: str | None = None) -> str:
         """Save an edit made in Translatio. ``expect_sha`` guards against
-        overwriting a change made outside in the meantime."""
+        overwriting a change made meanwhile: in another window, by a run, or
+        outside. Such a save is refused, and its text held as a version, so
+        that what was typed is not lost with the refusal."""
         with self.lock:
             self.check_external(s)
             current = self.data["working"].get(s, {}).get("sha")
             if expect_sha and current and expect_sha != current:
-                raise ProjectError("the working copy changed meanwhile; reload")
+                raise SaveConflict("the working copy changed meanwhile; reload", self._hold_refused(s, text))
             self._write_working(s, text)
             return self.data["working"][s]["sha"]
+
+    def _hold_refused(self, s: str, text: str) -> int | None:
+        """Hold the text of a refused save as a version, leaving the working
+        copy as it is; nothing if a version or the working copy has it."""
+        h = sha(text)
+        if h == sha(self.working_text(s).replace("\r\n", "\n")) or any(v.get("sha") == h for v in self.versions(s)):
+            return None
+        return self.add_version(s, text, author="human", label="kept from a refused save", working=False)
 
     def check_external(self, s: str) -> int | None:
         """Take in a change made to the working copy outside Translatio."""
@@ -451,7 +486,20 @@ class Project:
             text = p.read_text(encoding="utf-8").replace("\r\n", "\n")
             if sha(text) == known:
                 return None
+            self._hold_last_written(s, known)
             return self.add_version(s, text, author="external", label="changed outside Translatio")
+
+    def _hold_last_written(self, s: str, known: str) -> int | None:
+        """Before a change made outside replaces the working copy, hold what
+        Translatio last wrote there: hand edits no version holds yet. Projects
+        from before ``current.md.last`` have nothing to hold."""
+        last = self._last_written_path(s)
+        if not last.is_file():
+            return None
+        text = last.read_text(encoding="utf-8")
+        if sha(text) != known or (self.latest(s) is not None and self.version_sha(s, self.latest(s)) == known):
+            return None
+        return self.add_version(s, text, author="human", label="before a change outside Translatio")
 
     def commit_working(self, s: str, label: str = "") -> int | None:
         """Hold the working copy as a version if it differs from the latest."""
