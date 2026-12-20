@@ -148,7 +148,7 @@ function sortProjects(list, by) {
 
 async function projectsView() {
   setTop(null);
-  const list = await api.get("/api/projects");
+  const [list, settings] = await Promise.all([api.get("/api/projects"), api.get("/api/settings").catch(() => ({}))]);
   const input = h("input", { type: "file", multiple: true, accept: ".pdf,.epub,.docx,.md,.markdown,.txt,.azw3,.azw,.mobi,.json", hidden: true,
     onchange: () => input.files.length && upload([...input.files]) });
   const drop = h("div", { class: "dropzone" }, `${t("drop_pdf")} `,
@@ -184,7 +184,45 @@ async function projectsView() {
   show();
   const tools = list.length ? h("div", { class: "project-tools" }, search,
     h("label", { class: "small muted" }, t("sort_by"), " ", sortSel)) : null;
-  main.append(h("div", { class: "page" }, h("h1", {}, t("projects")), drop, tools, box));
+  main.append(h("div", { class: "page" }, h("h1", {}, t("projects")), drop,
+    settings.calibre_library ? fromCalibre() : null, tools, box));
+
+  // A project from a title of the Calibre library, by its id: the id is
+  // looked up first, so the person sees which title and file it will be
+  // before pressing the button.
+  function fromCalibre() {
+    const id = h("input", { type: "number", min: 1, class: "calibre-id", placeholder: t("calibre_id"), "aria-label": t("calibre_id"),
+      onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); look(); } }, onchange: () => look() });
+    const found = h("span", { class: "small muted" });
+    const fmt = h("select", { hidden: true, "aria-label": t("calibre_format") });
+    const make = h("button", { class: "primary", disabled: true, onclick: () => create() }, t("calibre_create"));
+    let looked = null;
+    async function look() {
+      const n = id.value.trim();
+      if (n === looked) return;
+      looked = n; make.disabled = true; fmt.hidden = true; found.textContent = "";
+      if (!n) return;
+      try {
+        const b = await api.get(`/api/calibre/${encodeURIComponent(n)}`);
+        if (n !== looked) return;
+        found.textContent = [b.title, b.authors].filter(Boolean).join(" · ");
+        fmt.replaceChildren(...b.formats.map((f) => h("option", { value: f }, f)));
+        const pref = ["PDF", "EPUB", "DOCX", "MD", "MARKDOWN", "TXT", "AZW3", "AZW", "MOBI"].find((f) => b.formats.includes(f));
+        if (pref) fmt.value = pref;
+        fmt.hidden = !b.formats.length;
+        make.disabled = !pref;
+        if (!pref) found.textContent += ` — ${t("calibre_no_format")}`;
+      } catch (e) { if (n === looked) found.textContent = e.message; }
+    }
+    async function create() {
+      make.disabled = true;
+      try {
+        const p = await api.post("/api/projects/calibre", { id: Number(looked), format: fmt.value || null });
+        location.hash = `#/p/${p.id}/intake`;
+      } catch (e) { make.disabled = false; fail(e); }
+    }
+    return h("div", { class: "calibre-intake" }, h("span", { class: "muted" }, t("calibre_from")), id, fmt, make, found);
+  }
 
   // Several files are a bundle: its text, its pagination sidecar and the PDF
   // with its pages. The text is the file that is neither; a PDF alone is the original.

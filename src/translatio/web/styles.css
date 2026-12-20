@@ -92,6 +92,8 @@ h2 { font-size: 15px; font-weight: 600; margin: 24px 0 10px; }
 .dropzone { border: 1.5px dashed var(--line); border-radius: var(--radius); padding: 28px; text-align: center;
             color: var(--muted); margin-bottom: 20px; background: var(--panel); }
 .dropzone.over { border-color: var(--accent); color: var(--text); }
+.calibre-intake { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: -8px 0 20px; }
+.calibre-intake .calibre-id { width: 9em; }
 
 /* forms */
 .form { display: grid; grid-template-columns: 180px 1fr; gap: 10px 16px; align-items: center; max-width: 720px; }
