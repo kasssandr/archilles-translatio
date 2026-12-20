@@ -32,6 +32,7 @@ def make_pdf(path, pages=3):
 def env(tmp_path, monkeypatch):
     monkeypatch.setenv("TRANSLATIO_CONFIG_DIR", str(tmp_path / "config"))
     monkeypatch.setenv("TRANSLATIO_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.delenv("TRANSLATIO_ROOT", raising=False)
     from translatio import settings
     settings.save({"root": str(tmp_path / "projects")})
     return tmp_path

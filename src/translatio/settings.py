@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import threading
 from pathlib import Path
 
@@ -61,6 +62,11 @@ _OLD_ASSIST = {"command": "command", "permission_mode": "mode", "model": "model"
 
 _lock = threading.Lock()
 
+# The project root for one run (``translatio --root``): it wins over the
+# stored one and is never stored. An environment variable, so that the
+# programs the run starts (help by an agent) see the same root.
+ROOT_ENV = "TRANSLATIO_ROOT"
+
 
 def _path() -> Path:
     return paths.config_dir() / "settings.json"
@@ -87,6 +93,8 @@ def _filled(s: dict) -> dict:
     """The settings with the folders a setting leaves empty: derived anew on
     every load and never stored, so that the output folder follows the root."""
     s = copy.deepcopy(s)
+    if override := os.environ.get(ROOT_ENV):
+        s["root"] = override
     if not s["root"]:
         s["root"] = str(paths.default_root())
     if not s["output_dir"]:
@@ -99,6 +107,11 @@ def load() -> dict:
 
 
 def save(new: dict) -> dict:
+    # A root given for this run only is not stored, also when the settings
+    # page sends it back unchanged.
+    if (override := os.environ.get(ROOT_ENV)) and new.get("root") \
+            and os.path.normcase(os.path.abspath(new["root"])) == os.path.normcase(os.path.abspath(override)):
+        new = {k: v for k, v in new.items() if k != "root"}
     with _lock:
         s = _merge(_stored(), new)
         if s.get("output_dir") and s["output_dir"] == _filled({**s, "output_dir": ""})["output_dir"]:

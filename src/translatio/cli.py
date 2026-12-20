@@ -262,9 +262,9 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("--clear", action="store_true", help="remove the note")
 
     args = ap.parse_args(argv)
-    if args.root:
+    if args.root:                                   # for this run only, never stored
         from translatio import settings
-        settings.save({"root": os.path.abspath(args.root)})
+        os.environ[settings.ROOT_ENV] = os.path.abspath(args.root)
     if args.cmd == "list":
         return _list(args)
     if args.cmd == "new":
