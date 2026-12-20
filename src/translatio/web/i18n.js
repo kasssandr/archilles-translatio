@@ -4,6 +4,8 @@ const S = {
   en: {
     projects: "Projects", new_project: "New project", drop_pdf: "Drop a PDF, EPUB, DOCX, Markdown or text file here (a bundle with its .pagination.json and PDF), or",
     choose_file: "choose a file", no_projects: "No projects yet.", created: "created",
+    calibre_from: "Or from Calibre:", calibre_id: "Calibre id", calibre_format: "Format", calibre_create: "Create project",
+    calibre_no_format: "no format Translatio reads",
     sort_by: "Sort by", sort_changed: "last worked on", sort_title: "title", sort_author: "author (surname)",
     sort_created: "date added", search_projects: "Search title or author", no_match: "No project matches.",
     settings: "Settings", save: "Save", saved: "Saved", cancel: "Cancel", close: "Close",
@@ -234,6 +236,8 @@ const S = {
   de: {
     projects: "Projekte", new_project: "Neues Projekt", drop_pdf: "PDF, EPUB, DOCX, Markdown- oder Textdatei hier ablegen (ein Bündel mit seiner .pagination.json und dem PDF) oder",
     choose_file: "Datei wählen", no_projects: "Noch keine Projekte.", created: "angelegt",
+    calibre_from: "Oder aus Calibre:", calibre_id: "Calibre-ID", calibre_format: "Format", calibre_create: "Projekt anlegen",
+    calibre_no_format: "kein Format, das Translatio liest",
     sort_by: "Sortieren nach", sort_changed: "zuletzt bearbeitet", sort_title: "Titel", sort_author: "Autor (Nachname)",
     sort_created: "Aufnahmedatum", search_projects: "Titel oder Autor suchen", no_match: "Kein Projekt passt.",
     settings: "Einstellungen", save: "Speichern", saved: "Gespeichert", cancel: "Abbrechen", close: "Schließen",
