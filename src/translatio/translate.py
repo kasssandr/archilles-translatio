@@ -43,7 +43,11 @@ BATCH_CHARS = 14000
 SEPARATOR = "\n\n===PARAGRAPH_BREAK===\n\n"
 SPLIT = re.compile(r"\n*\s*={2,}\s*PARAGRAPH_?BREAK\s*={2,}\s*\n*", re.I)
 
-NOTE_REF = re.compile(r"\[\^\d+\](?!:)")
+# A note reference: every [^N] but the marker of a definition, which opens its
+# line and is followed by its colon. A reference may stand before a colon
+# ("widerrufen können [^43]: hier"), as German sets it.
+REF = r"(?:(?<!^)|(?=\[\^\d+\](?!:)))\[\^\d+\]"
+NOTE_REF = re.compile(REF, re.M)
 NOTE_DEF = re.compile(r"^\s*(\[\^\d+\]:)", re.M)
 PAGE = re.compile(r"\[p\. ([^\]\n]+)\]")
 # Markdown's hard line break: a backslash or two blanks at the end of a line.
@@ -554,7 +558,7 @@ def name_issues(names: list[dict], source: str, out: str) -> list[dict]:
 
 # ----- one paragraph: the parallel view, a new translation, a version from outside
 
-MARK = re.compile(r"\[\^\d+\](?!:)|\[p\. [^\]\n]+\](?:\{#[^}\n]*\})?")
+MARK = re.compile(REF + r"|\[p\. [^\]\n]+\](?:\{#[^}\n]*\})?", re.M)
 DEF_PREFIX = re.compile(r"^\s*(\[\^\d+\]:)\s*")
 # A sentence ends after . ! ? … : ; and any closing quote or bracket.
 SENTENCE_END = re.compile(r"[.!?…:;][\"”’»)\]]*(?=\s|$)")

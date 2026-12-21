@@ -13,8 +13,13 @@ import json
 import re
 from pathlib import Path
 
+from translatio.readers import CLOSE_BEFORE_REF
+
 NOTE_REF = re.compile(r"(?<!^)(?<!\n)\[\^(\d+)\]|^\[\^(\d+)\](?!:)", re.M)
 NOTE_DEF = re.compile(r"^\[\^(\d+)\]:", re.M)
+REF_SPACING = re.compile(
+    r"[^\s" + re.escape(CLOSE_BEFORE_REF) + r"]\[\^\d+\]"
+    r"|\[\^\d+\](?![\s.,;:!?…)\]\[“”'’«»\"‘]|$)")
 PAGE = re.compile(r"\[p\. ([^\]]+)\]")
 FRONT = re.compile(r"^---\n(.*?)\n---\n", re.S)
 
@@ -80,7 +85,11 @@ def check(text: str, sidecar: Path | None = None) -> list[dict]:
                     out.append(_finding("error", "text_between_defs", pos, pos + len(line)))
                     break
                 pos += len(line) + 1
-    for mm in re.finditer(r"\S\[\^\d+\](?!:)|\[\^\d+\](?![\s.,;:)\]“”'’]|$)", body):
+    # A reference stands as a word of its own (spec §4.3, Spacing): a space
+    # before it, but not after an opening bracket, and none needed after it
+    # before punctuation or a closing bracket. Beside a quotation mark that
+    # opens in one language and closes in another, the text decides.
+    for mm in REF_SPACING.finditer(body):
         out.append(_finding("hint", "note_ref_spacing", off + mm.start(), off + mm.end()))
     for mm in re.finditer(r"\[\^\d+\]\)", body):
         out.append(_finding("hint", "note_ref_bracket", off + mm.start(), off + mm.end()))
