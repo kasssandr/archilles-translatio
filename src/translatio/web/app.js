@@ -1694,7 +1694,10 @@ function mdHtml(src) {
     .replace(/(?<![\\*])\*(?![\s*])([^*\n]+?)\*(?!\*)/g, "<i>$1</i>");
   const hm = /^(#{1,6}) /.exec(s);
   if (hm) s = `<span class="s-h s-h${Math.min(hm[1].length, 3)}">${s.slice(hm[0].length)}</span>`;
-  return s.replace(/\n/g, "<br>");
+  // a paragraph indented by four blanks or a tab goes on the note before it (Pandoc)
+  if (/^(?: {4}|\t)/.test(s)) s = `<span class="s-defnum">↳</span>${s.trimStart()}`;
+  // a backslash at the end of a line breaks it (verse, a note's next paragraph)
+  return s.replace(/(?<!\\)\\\n/g, "\n").replace(/\n/g, "<br>");
 }
 
 // ----- settings --------------------------------------------------------------
