@@ -244,6 +244,25 @@ def test_a_protected_passage_is_checked_by_its_words_not_its_tags():
     assert "Keep <dnt> and </dnt>" in translate.RULES
 
 
+def test_a_reference_before_a_colon_is_a_reference_and_spacing_follows_the_spec():
+    """German sets no space before a colon: "widerrufen können [^43]: hier".
+    That reference was taken for a definition and reported missing."""
+    from translatio import checks, correction, translate
+    src = "qui toujours peuvent la révoquer [^43] : ici c’est Thucydide [^44]."
+    out = "die sie jederzeit widerrufen können [^43]: hier ist es Thukydides [^44]."
+    assert translate.issues(src, out) == []
+    assert translate.issues("[^7]: Note [^8]: hier.", "[^7]: Anmerkung [^8]: hier.") == []
+    assert translate.NOTE_REF.findall("[^7]: Note [^8]: hier.\n[^9] am Anfang.") == ["[^8]", "[^9]"]
+    assert correction._marks("Text [^43]: hier [p. 5]") == ["[^43]", "[p. 5]"]
+    # the spacing hint as spec §4.3 has it: a space before a reference, none
+    # needed after an opening bracket, the text's own beside a quotation mark
+    flagged = lambda s: [f["code"] for f in checks.check("---\nformat_version: 0.8.0\npagination: none\ntitle: T\n---\n\n"
+                                                         + s + "\n\n[^1]: N.\n") if f["code"] == "note_ref_spacing"]
+    assert flagged("Mot[^1] et suite.") == ["note_ref_spacing"]
+    assert flagged("Mot [^1]: suite.") == flagged("Mot [^1]? Suite.") == flagged("(voir [^1]) et ([^1] x).") == []
+    assert flagged("Il dit «[^1]» et « mot » [^1].") == []
+
+
 def test_a_note_keeps_its_line_breaks_and_its_further_paragraph_its_indent():
     """A backslash at the end of a line breaks it in a note or a verse; a model
     that drops one is reported. A note's further paragraph, indented after a

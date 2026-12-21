@@ -13,7 +13,8 @@ from translatio import anchors, diffing, models, pages, proposals, settings
 from translatio.jobs import Job
 from translatio.project import Project, ProjectError, sha
 
-NOTE_REF = re.compile(r"\[\^(\d+)\](?!:)")
+# a note reference, also before a colon; not a definition's marker (translate.REF)
+NOTE_REF = re.compile(r"(?:(?<!^)|(?=\[\^\d+\](?!:)))\[\^(\d+)\]", re.M)
 NOTE_DEF_LINE = re.compile(r"^\[\^(\d+)\]:[^\n]*$", re.M)
 
 SYSTEM = """You correct a transcription of one printed page against the image of that page.
@@ -61,7 +62,7 @@ def _section(text: str, label: str) -> tuple[int, int]:
 
 
 def _marks(t: str) -> list[str]:
-    return re.findall(r"\[p\. [^\]]+\]|\[\^\d+\](?!:)", t)
+    return re.findall(r"\[p\. [^\]]+\]|(?:(?<!^)|(?=\[\^\d+\](?!:)))\[\^\d+\]", t, re.M)
 
 
 def estimate(project: Project, labels: list[str]) -> dict:

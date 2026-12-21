@@ -101,9 +101,14 @@ def test_docx_headings_italics_and_footnotes(tmp_path):
 
 def test_markdown_and_text(tmp_path):
     md_path = tmp_path / "x.md"
-    md_path.write_text("---\ntitle: Kept\n---\n\nA paragraph.[^1]\n\n[^1]: A note.\n", encoding="utf-8")
+    md_path.write_text("---\ntitle: Kept\n---\n\nA paragraph.[^1] Widerrufen[^2]: hier (see[^3]) and «[^4]».\n\n"
+                       "[^1]: A note.\n[^2]: B.\n[^3]: C.\n[^4]: D.\n", encoding="utf-8")
     md, info = readers.read(md_path, {})
-    assert md.startswith("---\ntitle: Kept\nformat_version:") and "A paragraph.[^1]" in md
+    assert md.startswith("---\ntitle: Kept\nformat_version:")
+    # a reference stands apart from its word, as in Scriptor's masters, also before a
+    # colon; close to an opening bracket and a quotation mark it stays as it is
+    assert "A paragraph. [^1] Widerrufen [^2]: hier (see [^3]) and «[^4]»." in md
+    assert "\n[^1]: A note.\n[^2]: B." in md
     txt = tmp_path / "y.txt"
     txt.write_bytes("First line\nof a paragraph.\n\nSecond paragraph — über.\r\n".encode("utf-8"))
     md, info = readers.read(txt, {"title": "T: a title"})

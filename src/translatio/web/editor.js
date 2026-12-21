@@ -11,7 +11,8 @@ import {
 const RX = {
   page: /\[p\. [^\]\n]+\]/g,
   region: /\[region: [^\]\n]+\]/g,
-  ref: /\[\^\d+\](?!:)/g,
+  // every [^N] but a definition's marker at the line's start; also before a colon
+  ref: /(?:(?<!^)|(?=\[\^\d+\](?!:)))\[\^\d+\]/g,
   italic: /(?<![\\*])\*(?![\s*])([^*\n]+?)(?<![\s\\*])\*(?!\*)/g,
   bold: /(?<![\\*])\*\*(?=[^\s*])([^\n]+?)(?<=[^\s\\*])\*\*(?!\*)/g,
   dnt: /<dnt>[\s\S]*?<\/dnt>/g,

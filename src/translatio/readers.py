@@ -64,10 +64,17 @@ def _yaml(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"' if re.search(r"[:#\"'\[\]{}]|^[-?!&*|>%@`]", value) else value
 
 
+# What a note reference may stand close to (spec §4.3, Spacing): an opening
+# bracket, and a quotation mark that opens in one language and closes in
+# another, beside which the spacing is left as the text has it.
+CLOSE_BEFORE_REF = "([{\"'“‘«»"
+
+
 def spaced_refs(text: str) -> str:
     """A note reference stands apart from the word before it, as in
-    Scriptor's masters: ``afar. [^1] Its``."""
-    return re.sub(r"(?<=\S)(\[\^\d+\])(?!:)", r" \1", text)
+    Scriptor's masters: ``afar. [^1] Its``, also before a colon. A
+    definition's marker opens its line and stays as it is."""
+    return re.sub(r"(?<=[^\s" + re.escape(CLOSE_BEFORE_REF) + r"])(\[\^\d+\])", r" \1", text)
 
 
 def front_matter(meta: dict, source_format: str, pages: bool) -> str:
@@ -125,7 +132,7 @@ def _read_text(path: Path, meta: dict) -> tuple[str, dict]:
         if not re.search(r"^title:", head, re.M) and meta.get("title"):
             add.append(f"title: {_yaml(meta['title'])}")
         head = "\n".join([head.rstrip("\n")] + add)
-        return f"---\n{head}\n---\n\n{rest.lstrip(chr(10))}", info
+        return f"---\n{head}\n---\n\n{spaced_refs(rest.lstrip(chr(10)))}", info
     if path.suffix.lower() == ".txt":
         # Plain text: a paragraph per blank-line block; hard line breaks inside
         # a block are joined, unless every line of the file is a paragraph.
@@ -133,7 +140,7 @@ def _read_text(path: Path, meta: dict) -> tuple[str, dict]:
         if len(blocks) == 1 and text.count("\n") > 3:
             blocks = [ln for ln in text.split("\n") if ln.strip()]
         text = "\n\n".join(" ".join(b.split()) for b in blocks)
-    return front_matter(meta, info["format"], pages) + text.strip() + "\n", info
+    return front_matter(meta, info["format"], pages) + spaced_refs(text.strip()) + "\n", info
 
 
 # ----- inline text with italics and bold -----------------------------------------

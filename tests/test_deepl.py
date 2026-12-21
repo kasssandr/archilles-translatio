@@ -13,6 +13,12 @@ def test_marks_emphasis_and_protected_passages_go_as_tags_and_come_back():
     assert deepl.from_xml(back, saved) == "Strabo sagt <dnt>τὸ ἱερόν</dnt> & mehr [p. 12] als **dies**.[^3]"
 
 
+def test_a_reference_before_a_colon_goes_as_a_tag_too():
+    xml, saved = deepl.to_xml("widerrufen [^43]: hier, und [^44].")
+    assert xml == 'widerrufen <x i="0"/>: hier, und <x i="1"/>.'
+    assert deepl.from_xml('revoked <x i="0"/>: here, and <x i="1"/>.', saved) == "revoked[^43]: here, and[^44]."
+
+
 def test_a_note_definition_keeps_its_marker_in_front():
     xml, saved = deepl.to_xml("[^2]: See *Annales* 3.")
     assert xml == "See <i>Annales</i> 3."

@@ -31,7 +31,8 @@ from translatio import models
 
 HEADING = re.compile(r"^(#{1,6}[ \t]+)")
 DEF_PREFIX = re.compile(r"^\s*(\[\^\d+\]:)\s*")
-MARK = re.compile(r"\[\^\d+\](?!:)|\[p\. [^\]\n]+\](?:\{#[^}\n]*\})?")
+# a note reference (translate.REF: also before a colon), or a page mark
+MARK = re.compile(r"(?:(?<!^)|(?=\[\^\d+\](?!:)))\[\^\d+\]|\[p\. [^\]\n]+\](?:\{#[^}\n]*\})?", re.M)
 BOLD = re.compile(r"\*\*(?=\S)(.+?)(?<=\S)\*\*", re.S)
 ITALIC = re.compile(r"(?<![*\w])\*(?=\S)(.+?)(?<=\S)\*(?![*\w])", re.S)
 X_TAG = re.compile(r"\s*<x i=\"(\d+)\"\s*/>")
