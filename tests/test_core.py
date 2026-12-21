@@ -244,6 +244,29 @@ def test_a_protected_passage_is_checked_by_its_words_not_its_tags():
     assert "Keep <dnt> and </dnt>" in translate.RULES
 
 
+def test_a_note_keeps_its_line_breaks_and_its_further_paragraph_its_indent():
+    """A backslash at the end of a line breaks it in a note or a verse; a model
+    that drops one is reported. A note's further paragraph, indented after a
+    blank line, keeps its indent, or Scriptor would read it as body text."""
+    from translatio import translate
+    src = "[^7]: Le commandement : « Homicide point ne seras\\\nDe fait ni de consentement. »\\\nLe second alinéa."
+    kept = "[^7]: Das Gebot: „Du sollst nicht töten\\\nmit Tat noch mit Zustimmung.“\\\nDer zweite Absatz."
+    assert translate.issues(src, kept) == []
+    lost = "[^7]: Das Gebot: „Du sollst nicht töten mit Tat noch mit Zustimmung.“ Der zweite Absatz."
+    assert translate.issues(src, lost) == [{"code": "tr_breaks", "params": {"source": "2", "now": "0"}}]
+    assert translate.issues("Ein Vers  \nzwei.", "A verse\\\ntwo.") == []        # two blanks break as well
+    assert "backslash" in translate.RULES
+
+    further = "    Second paragraph of the note [^3]."
+    out, _ = translate.clean(further, "Zweiter Absatz der Note [^3].")
+    assert out == "    Zweiter Absatz der Note [^3]."
+    assert translate.clean("Body text.", "  Fließtext.")[0] == "Fließtext."     # nothing indented where the source is not
+    text, placed = translate.restore_marks(further, "Zweiter Absatz der Note [^3].")
+    assert (text, placed) == ("    Zweiter Absatz der Note [^3].", 0)
+    # a lost break alone does not set the marks anew
+    assert translate.restore_marks(src, lost) == (lost, 0)
+
+
 def test_a_page_mark_set_by_hand_is_taken_into_the_pagination(tmp_path):
     """Partner: the flaps and blank pages i-ix, set by hand in the front
     matter, unknown to the pagination and printed as text in the setting."""

@@ -526,6 +526,35 @@ def test_an_epub_master_without_page_images(server, client, env, engine):
 
 
 @pytest.mark.parametrize("engine", ENGINES)
+def test_a_note_of_several_lines_and_paragraphs_is_shown_as_a_note(server, client, env, engine):
+    """The lines a note runs on over, after a backslash and in a further
+    paragraph indented after a blank line, are the note's, not running text."""
+    md = ("---\ntitle: T\n---\n\nRunning text [^1].\n\nMore running text.\n\n"
+          "[^1]: Homicide point ne seras\\\nDe fait ni de consentement.\n\n    A further paragraph.\n\n"
+          "Body again.\n").encode("utf-8")
+    pid = client.post("/api/projects", files={"file": ("notes.md", md)}, data={"meta": "{}"}).json()["id"]
+    with pw_api.sync_playwright() as pw:
+        try:
+            browser = getattr(pw, engine).launch()
+        except Exception as e:
+            pytest.skip(f"{engine} not available: {e}")
+        page = browser.new_page(viewport={"width": 1400, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("localStorage.setItem('translatio.lang','en')")
+        page.goto(f"{server}/#/p/{pid}/master")
+        page.get_by_role("button", name="Read the file").click()
+        page.wait_for_function("() => document.querySelector('.cm-content') && document.querySelector('.cm-content').innerText.includes('Body again')")
+        classes = page.evaluate("""() => Object.fromEntries([...document.querySelectorAll('.cm-line')]
+            .filter((l) => l.innerText.trim()).map((l) => [l.innerText.trim(), l.className]))""")
+        note = [k for k in classes if k.startswith(("Homicide", "[^1]", "De fait", "A further"))]
+        assert len(note) == 3 and all("t-def" in classes[k] and "t-par" not in classes[k] for k in note)
+        assert "t-def" not in classes["More running text."] and "t-def" not in classes["Body again."]
+        browser.close()
+        assert errors == []
+
+
+@pytest.mark.parametrize("engine", ENGINES)
 def test_production_stage(server, client, env, engine, monkeypatch):
     from test_api import _translated
     pid = _translated(client, env, monkeypatch)

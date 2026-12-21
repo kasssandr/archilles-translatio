@@ -39,6 +39,26 @@ const MARK_LINE = /^\s*(?:\[p\. [^\]\n]+\]|\[region: [^\]\n]+\])\s*$/;
 const NOT_PAR = /^(?:#{1,6} |\[\^\d+\]:|\s*(?:[-*+]|\d+[.)])\s|>|\||!\[)/;
 const isPar = (text) => !!text.trim() && !NOT_PAR.test(text) && !MARK_LINE.test(text);
 
+// Whether line n belongs to a note: its first line "[^N]:", the lines that run
+// on from it (also after a backslash at the end of a line, Markdown's hard line
+// break), and a paragraph indented by four blanks or a tab after a blank line,
+// Pandoc's further paragraph of a note. Scriptor sets them all in the note.
+const DEF_LINE = /^\[\^\d+\]:/;
+const INDENTED = /^(?: {4}|\t)/;
+function inNote(doc, n, fEnd) {
+  for (let k = n, steps = 0; k > fEnd && steps < 500; steps++) {
+    const tx = doc.line(k).text;
+    if (DEF_LINE.test(tx)) return true;
+    if (k - 1 <= fEnd) return false;
+    if (doc.line(k - 1).text.trim()) { k -= 1; continue; }
+    // the line opens a block: a note goes on only where it is indented
+    if (!INDENTED.test(tx)) return false;
+    k -= 1;
+    while (k > fEnd && !doc.line(k).text.trim()) k -= 1;
+  }
+  return false;
+}
+
 // The first paragraph after a heading or after the header: blank lines and
 // marks on a line of their own between them do not count.
 function firstAfterHead(doc, n, fEnd) {
@@ -63,11 +83,15 @@ function buildSyntax(view) {
       // a paragraph of running text gets the first-line indent, as in a book:
       // not the first after a heading or the header, not headings, marks on a
       // line of their own, note definitions, lists, quotations, tables, images
-      if (isPar(text) && !firstAfterHead(doc, line.number, fEnd)) ranges.push([base, base, L.par]);
+      const note = inNote(doc, line.number, fEnd);
+      if (!note && isPar(text) && !firstAfterHead(doc, line.number, fEnd)) ranges.push([base, base, L.par]);
       const hm = /^(#{1,6}) /.exec(text);
       if (hm) { ranges.push([base, base, L.h[hm[1].length - 1]]); ranges.push([base, base + hm[1].length, M.syntax]); }
       const dm = /^\[\^(\d+)\]:/.exec(text);
       if (dm) { ranges.push([base, base, L.def]); ranges.push([base, base + dm[0].length, M.defnum]); }
+      else if (note) ranges.push([base, base, L.def]);
+      // the backslash that breaks the line (verse, a note's next paragraph): shown, but dimmed
+      if (text.endsWith("\\") && !text.endsWith("\\\\")) ranges.push([line.to - 1, line.to, M.syntax]);
       for (const [rx, deco] of [[RX.page, M.page], [RX.region, M.region], [RX.ref, M.ref], [RX.dnt, M.dnt]]) {
         rx.lastIndex = 0;
         for (let m; (m = rx.exec(text));) ranges.push([base + m.index, base + m.index + m[0].length, deco]);

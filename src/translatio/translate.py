@@ -46,6 +46,10 @@ SPLIT = re.compile(r"\n*\s*={2,}\s*PARAGRAPH_?BREAK\s*={2,}\s*\n*", re.I)
 NOTE_REF = re.compile(r"\[\^\d+\](?!:)")
 NOTE_DEF = re.compile(r"^\s*(\[\^\d+\]:)", re.M)
 PAGE = re.compile(r"\[p\. ([^\]\n]+)\]")
+# Markdown's hard line break: a backslash or two blanks at the end of a line.
+HARD_BREAK = re.compile(r"(?:(?<!\\)\\| {2,})$", re.M)
+# Pandoc's further paragraph of a note: indented by four blanks or a tab.
+INDENT = re.compile(r"^(?: {4}|\t)")
 DNT_TAG = re.compile(r"</?dnt>")
 DNT_SPAN = re.compile(r"<dnt>(.*?)</dnt>", re.S)
 # Nothing to translate: page marks, note references, a region marker.
@@ -62,6 +66,8 @@ A line that starts with [^N]: is a footnote definition: keep the marker and the 
 translate the text after it. Never add a footnote definition the paragraph does not have.
 Keep # and ## at the start of a heading; translate the heading.
 Keep *…* and **…** around the same words.
+Keep a paragraph's line breaks, and a backslash \\ at the end of a line where the source
+has one: it breaks the line there, in verse or before a note's next paragraph.
 A plain page reference in the running text ("see p. 30") is no marker: translate it,
 never put it in square brackets.
 Keep <dnt> and </dnt> around the same words, whatever the briefing says: they are taken
@@ -254,7 +260,7 @@ def clean(source: str, out: str) -> tuple[str, list[str]]:
         notes.append(f"{m.group(0)} made a plain reference")
         return f"p. {m.group(1)}"
 
-    return PAGE.sub(keep, out), notes
+    return _indent_like(source, PAGE.sub(keep, out)), notes
 
 
 def _spaced(s: str) -> str:
@@ -294,7 +300,16 @@ def issues(source: str, out: str) -> list[dict]:
         found.append({"code": "tr_note_def", "params": {}})
     if gone := changed_protected(source, out):
         found.append({"code": "tr_dnt", "params": {"passages": " · ".join(_short(x) for x in gone)}})
+    if (a := len(HARD_BREAK.findall(source.rstrip()))) != (b := len(HARD_BREAK.findall(out.rstrip()))):
+        found.append({"code": "tr_breaks", "params": {"source": str(a), "now": str(b)}})
     return found
+
+
+def _indent_like(source: str, out: str) -> str:
+    """A note's further paragraph keeps its indent, or Scriptor reads it as text
+    of the body: a model gives it back flush left, and the text is stripped."""
+    m = INDENT.match(source)
+    return m.group(0) + out.lstrip() if m and not INDENT.match(out) else out
 
 
 # ----- what came back may be no translation -------------------------------------
@@ -608,8 +623,8 @@ def restore_marks(src: str, text: str) -> tuple[str, int]:
     Returns the text and how many marks were set this way."""
     text = text.strip()
     bare_src = DNT_TAG.sub("", src)
-    if not issues(src, text):
-        return text, 0
+    if not [x for x in issues(src, text) if x["code"] != "tr_breaks"]:
+        return _indent_like(src, text), 0
     d = DEF_PREFIX.match(bare_src)
     body_src = bare_src[d.end():] if d else bare_src
     text = DEF_PREFIX.sub("", MARK.sub("", text), count=1).strip()
@@ -655,7 +670,7 @@ def restore_marks(src: str, text: str) -> tuple[str, int]:
     result = "".join(out).strip()
     if d:
         result = f"{d.group(1)} {result}"
-    return result, len(marks) + (1 if d else 0)
+    return _indent_like(src, result), len(marks) + (1 if d else 0)
 
 
 def paste(project: Project, i: int, text: str) -> dict:
