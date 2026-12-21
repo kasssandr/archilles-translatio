@@ -263,6 +263,19 @@ def test_a_reference_before_a_colon_is_a_reference_and_spacing_follows_the_spec(
     assert flagged("Il dit «[^1]» et « mot » [^1].") == []
 
 
+def test_a_bracket_after_a_reference_is_a_leftover_only_where_it_closes_nothing():
+    """A note printed as "5)" can leave its bracket behind the reference; a
+    bracket that closes one opened in the paragraph is text."""
+    from translatio import checks
+    head = "---\nformat_version: 0.8.0\npagination: none\ntitle: T\n---\n\n"
+    reported = lambda s: [f["code"] for f in checks.check(head + s + "\n\n[^1]: N.\n")
+                          if f["code"] == "note_ref_bracket"]
+    assert reported("La démocratie (à laquelle elle reproche le péché originel [^1]). Suite.") == []
+    assert reported("Un mot [^1]) et la suite.") == ["note_ref_bracket"]
+    assert reported("(voir plus haut) puis un mot [^1]) et la suite.") == ["note_ref_bracket"]
+    assert reported("Une parenthèse (ouverte\n\net un autre paragraphe [^1]) ici.") == ["note_ref_bracket"]
+
+
 def test_a_note_keeps_its_line_breaks_and_its_further_paragraph_its_indent():
     """A backslash at the end of a line breaks it in a note or a verse; a model
     that drops one is reported. A note's further paragraph, indented after a

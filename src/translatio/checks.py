@@ -37,6 +37,19 @@ def _finding(level: str, code: str, start: int, end: int, **params) -> dict:
             "params": params}
 
 
+def _bracket_open(body: str, at: int) -> bool:
+    """Whether a round bracket is open at ``at``, counted from the start of
+    its paragraph."""
+    start = body.rfind("\n\n", 0, at) + 1
+    depth = 0
+    for ch in body[start:at]:
+        if ch == "(":
+            depth += 1
+        elif ch == ")" and depth:
+            depth -= 1
+    return depth > 0
+
+
 def check(text: str, sidecar: Path | None = None) -> list[dict]:
     out: list[dict] = []
     m = FRONT.match(text)
@@ -91,8 +104,11 @@ def check(text: str, sidecar: Path | None = None) -> list[dict]:
     # opens in one language and closes in another, the text decides.
     for mm in REF_SPACING.finditer(body):
         out.append(_finding("hint", "note_ref_spacing", off + mm.start(), off + mm.end()))
+    # A bracket after a reference is left over from a note number printed as
+    # "5)" only where it closes nothing: "(… du péché originel [^9])" is text.
     for mm in re.finditer(r"\[\^\d+\]\)", body):
-        out.append(_finding("hint", "note_ref_bracket", off + mm.start(), off + mm.end()))
+        if not _bracket_open(body, mm.start()):
+            out.append(_finding("hint", "note_ref_bracket", off + mm.start(), off + mm.end()))
 
     marks = [(mm.group(1), off + mm.start(), off + mm.end()) for mm in PAGE.finditer(body)]
     prev = None
