@@ -874,7 +874,7 @@ async function reviewView(p, stage) {
   let parallelOn = false, parallelLayout = [], curPar = null;
   let lockUntil = 0, lockBy = "";
   // the working copy's paragraphs of text, and those of the comparison version
-  let ownSp = [], cmpPars = [], cmpEls = [], cmpN = null, cmpPaired = false, cmpCurEl = null;
+  let ownSp = [], cmpPars = [], cmpEls = [], cmpN = null, cmpPairs = [], cmpOf = [], cmpCurEl = null;
   let cmpLockUntil = 0, cmpLockBy = "";
   const lay = () => (parallelOn ? parallelLayout : layout);
   const leftBox = () => (parallelOn ? parallelBox : pagesBox);
@@ -1077,8 +1077,9 @@ async function reviewView(p, stage) {
   }
 
   // stage 4: the comparison version, a held version beside the working copy,
-  // for reading. Its paragraph k goes with paragraph k of the working copy as
-  // long as both have as many; it can then be taken over, and it scrolls along.
+  // for reading. Its paragraphs are paired with the working copy's by the
+  // marks they share (pairParagraphs); a paired one scrolls along, and where
+  // the pair is firm and differs, it can be taken over.
   function cmpOptions() {
     if (stage !== "translation") return;
     cmpSel.innerHTML = "";
@@ -1101,7 +1102,7 @@ async function reviewView(p, stage) {
       if (MARKS_ONLY.test(src)) { cmpBox.append(h("div", { class: "cmp-par marks-only", html: mdHtml(src) })); continue; }
       const k = cmpPars.length;
       cmpPars.push(src);
-      const el = h("div", { class: "cmp-par", onclick: () => { if (cmpPaired) ed.reveal(ownSp[k].from, ownSp[k].to); } },
+      const el = h("div", { class: "cmp-par", onclick: () => { const j = cmpOf[k]; if (j >= 0) ed.reveal(ownSp[j].from, ownSp[j].to); } },
         h("div", { class: "parallel-text", html: mdHtml(src) }),
         h("span", { class: "cmp-acts" }, h("button", { class: "icon", title: t("cmp_take"), "aria-label": t("cmp_take"),
           onclick: (e) => { e.stopPropagation(); takeCmp(k); } }, "⇐")));
@@ -1110,30 +1111,41 @@ async function reviewView(p, stage) {
     refreshSpans();
     requestAnimationFrame(() => cmpFollow(true));
   }
-  // paired or not, and which paragraphs read as in the working copy
+  // the pairs, and which paragraphs read as in the working copy
   function cmpMark(text) {
     if (!cmpOn) return;
-    cmpPaired = cmpPars.length > 0 && cmpPars.length === ownSp.length;
+    const own = ownSp.map((sp) => text.slice(sp.from, sp.to));
+    cmpPairs = pairParagraphs(cmpPars, own);
+    cmpOf = cmpPars.map(() => -1);
+    const firm = cmpPars.map(() => false);
+    for (const [k, j, f] of cmpPairs) { cmpOf[k] = j; firm[k] = f; }
     let same = 0;
     cmpEls.forEach((el, k) => {
-      const s = cmpPaired && text.slice(ownSp[k].from, ownSp[k].to) === cmpPars[k];
+      const j = cmpOf[k], s = j >= 0 && own[j] === cmpPars[k];
       el.classList.toggle("same", s);
-      if (s) { el.title = t("cmp_same"); same++; } else el.removeAttribute("title");
+      el.classList.toggle("unpaired", j < 0);
+      el.classList.toggle("loose", j >= 0 && !firm[k]);
+      const why = s ? t("cmp_same") : j < 0 ? t("cmp_no_partner") : !firm[k] ? t("cmp_loose") : null;
+      if (why) { el.title = why; } else el.removeAttribute("title");
+      if (s) same++;
     });
-    cmpBox.classList.toggle("locked", !cmpPaired);
+    cmpBox.classList.toggle("locked", !cmpPairs.length);
     cmpHint.innerHTML = "";
-    if (cmpPars.length && !cmpPaired) cmpHint.append(h("div", {}, t("cmp_count", { v: cmpPars.length, now: ownSp.length })));
-    else if (cmpPaired && same === cmpEls.length) cmpHint.append(h("div", {}, t("cmp_identical")));
+    const n = cmpPars.length - cmpPairs.length, m = own.length - cmpPairs.length;
+    if (cmpPars.length && !cmpPairs.length) cmpHint.append(h("div", {}, t("cmp_none")));
+    else if (n || m) cmpHint.append(h("div", {}, t("cmp_unpaired", { n, m })));
+    else if (same === cmpEls.length) cmpHint.append(h("div", {}, t("cmp_identical")));
     cmpHint.hidden = !cmpHint.childNodes.length;
   }
   function takeCmp(k) {
     refreshSpans();
-    if (!cmpPaired) { toast(t("cmp_count", { v: cmpPars.length, now: ownSp.length }), true); return; }
-    const sp = ownSp[k], txt = cmpPars[k];
+    const pair = cmpPairs.find((p) => p[0] === k);
+    if (!pair || !pair[2]) { toast(t(pair ? "cmp_loose" : "cmp_no_partner"), true); return; }
+    const sp = ownSp[pair[1]], txt = cmpPars[k];
     ed.replace(sp.from, sp.to, txt);
     refreshSpans();
     ed.reveal(sp.from, sp.from + txt.length);
-    toast(t("cmp_taken", { n: k + 1, v: vName(cmpN) }));
+    toast(t("cmp_taken", { n: pair[1] + 1, v: vName(cmpN) }));
   }
   function cmpCur(k) {
     const el = cmpEls[k] || null;
@@ -1142,34 +1154,35 @@ async function reviewView(p, stage) {
     cmpCurEl = el;
     if (el) el.classList.add("cur");
   }
-  // coupled scrolling, as between the editor and the left pane
+  // coupled scrolling, from pair to pair; across unpaired paragraphs it runs evenly
   function cmpFollow(force = false) {
-    if (!cmpOn || !cmpPaired) return;
+    if (!cmpOn || !cmpPairs.length) return;
     const now = performance.now();
     if (!force && now < cmpLockUntil && cmpLockBy === "cmp") return;
     const sv = ed.view.scrollDOM, rE = sv.clientHeight * 0.3;
     const hRef = sv.getBoundingClientRect().top + rE - ed.view.documentTop;
     const pos = ed.view.lineBlockAtHeight(hRef).from;
-    const k = Math.max(0, parIndex(ownSp, (x) => x.from <= pos)), a = ownSp[k], b = ownSp[k + 1];
-    const e0 = edH(a.from), e1 = b ? edH(b.from) : e0 + 60;
+    const P = cmpPairs, q = Math.max(0, parIndex(P, (p) => ownSp[p[1]].from <= pos)), a = P[q], b = P[q + 1];
+    const e0 = edH(ownSp[a[1]].from), e1 = b ? edH(ownSp[b[1]].from) : e0 + 60;
     const fr = Math.min(1, Math.max(0, (hRef - e0) / Math.max(1, e1 - e0)));
-    cmpCur(k);
+    const j = Math.max(0, parIndex(ownSp, (x) => x.from <= pos));
+    cmpCur(a[1] === j ? a[0] : -1);
     if (!coupleBox.checked) return;
-    const c0 = cmpEls[k].offsetTop, c1 = cmpEls[k + 1] ? cmpEls[k + 1].offsetTop : c0 + 40;
+    const c0 = cmpEls[a[0]].offsetTop, c1 = b ? cmpEls[b[0]].offsetTop : c0 + 40;
     cmpLockBy = "editor"; cmpLockUntil = now + 150;
     cmpBox.scrollTop = c0 + fr * (c1 - c0) - cmpBox.clientHeight * 0.3;
   }
   cmpBox.addEventListener("scroll", () => {
-    if (!cmpOn || !cmpPaired) return;
+    if (!cmpOn || !cmpPairs.length) return;
     const now = performance.now();
     if (now < cmpLockUntil && cmpLockBy !== "cmp") return;
     const yRef = cmpBox.scrollTop + cmpBox.clientHeight * 0.3;
-    const k = Math.max(0, parIndex(cmpEls, (el) => el.offsetTop <= yRef)), a = cmpEls[k], b = cmpEls[k + 1];
-    const c0 = a.offsetTop, c1 = b ? b.offsetTop : c0 + 40;
+    const P = cmpPairs, q = Math.max(0, parIndex(P, (p) => cmpEls[p[0]].offsetTop <= yRef)), a = P[q], b = P[q + 1];
+    const c0 = cmpEls[a[0]].offsetTop, c1 = b ? cmpEls[b[0]].offsetTop : c0 + 40;
     const fr = Math.min(1, Math.max(0, (yRef - c0) / Math.max(1, c1 - c0)));
-    cmpCur(k);
+    cmpCur(Math.max(0, parIndex(cmpEls, (el) => el.offsetTop <= yRef)));
     if (!coupleBox.checked) return;
-    const e0 = edH(ownSp[k].from), e1 = ownSp[k + 1] ? edH(ownSp[k + 1].from) : e0 + 60, hT = e0 + fr * (e1 - e0);
+    const e0 = edH(ownSp[a[1]].from), e1 = b ? edH(ownSp[b[1]].from) : e0 + 60, hT = e0 + fr * (e1 - e0);
     cmpLockBy = "cmp"; cmpLockUntil = now + 150;
     const sv = ed.view.scrollDOM;
     sv.scrollTop += (ed.view.documentTop + hT) - (sv.getBoundingClientRect().top + sv.clientHeight * 0.3);
@@ -1848,6 +1861,72 @@ function parSpans(text) {
     pos = m.index + m[0].length;
   }
   return out;
+}
+
+// The marks a paragraph shares with every translation of it: the note it
+// defines, the notes it refers to, the pages it runs over.
+function anchorsOf(par) {
+  const out = [], def = /^\s*\[\^(\d+)\]:/.exec(par);
+  if (def) out.push("d" + def[1]);
+  const re = /\[\^(\d+)\]|\[p\. ([^\]\n]+)\]/g;
+  re.lastIndex = def ? def[0].length : 0;
+  for (let m; (m = re.exec(par));) out.push(m[1] ? "r" + m[1] : "p" + m[2]);
+  return out;
+}
+
+// The paragraphs of two texts paired: [i, j, firm] in order. A mark found once
+// in each text pins its two paragraphs together, as long as the pins keep their
+// order. Between two pins the paragraphs pair one by one where both sides have
+// as many; where not (a paragraph split or joined) only identical ones pair,
+// from either end, and the rest stays unpaired. A pair beside an unpaired
+// paragraph is not firm: it may hold only part of the other side.
+function pairParagraphs(a, b) {
+  const index = (texts) => {
+    const at = new Map(), twice = new Set();
+    texts.forEach((t, i) => { for (const k of new Set(anchorsOf(t))) { if (at.has(k)) twice.add(k); else at.set(k, i); } });
+    for (const k of twice) at.delete(k);
+    return at;
+  };
+  const A = index(a), B = index(b), toB = new Map(), toA = new Map();
+  for (const [key, i] of A) {
+    const j = B.get(key);
+    if (j === undefined) continue;
+    toB.set(i, toB.has(i) && toB.get(i) !== j ? -1 : j);    // marks pointing to two paragraphs: a split or a join
+    toA.set(j, toA.has(j) && toA.get(j) !== i ? -1 : i);
+  }
+  const pins = risingRun([...toB].filter(([i, j]) => j >= 0 && toA.get(j) === i).sort((x, y) => x[0] - y[0]));
+  const pairs = [];
+  let pi = -1, pj = -1;
+  for (const [i, j] of [...pins, [a.length, b.length]]) {
+    const ga = i - pi - 1, gb = j - pj - 1;
+    if (ga === gb) for (let s = 1; s <= ga; s++) pairs.push([pi + s, pj + s]);
+    else {
+      let s = 0, e = 0;
+      while (s < ga && s < gb && a[pi + 1 + s] === b[pj + 1 + s]) { pairs.push([pi + 1 + s, pj + 1 + s]); s++; }
+      while (e < ga - s && e < gb - s && a[i - 1 - e] === b[j - 1 - e]) e++;
+      for (let x = e; x >= 1; x--) pairs.push([i - x, j - x]);
+    }
+    if (i < a.length) pairs.push([i, j]);
+    pi = i; pj = j;
+  }
+  const inA = new Set(pairs.map((p) => p[0])), inB = new Set(pairs.map((p) => p[1]));
+  const loose = (set, n, k) => (k > 0 && !set.has(k - 1)) || (k < n - 1 && !set.has(k + 1));
+  return pairs.map(([i, j]) => [i, j, !loose(inA, a.length, i) && !loose(inB, b.length, j)]);
+}
+
+// Of pins in the order of their first member, the longest run whose second
+// members rise as well (patience sorting).
+function risingRun(pins) {
+  const tails = [], prev = [];
+  pins.forEach(([, j], n) => {
+    let lo = 0, hi = tails.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (pins[tails[m]][1] < j) lo = m + 1; else hi = m; }
+    prev[n] = lo ? tails[lo - 1] : -1;
+    tails[lo] = n;
+  });
+  const out = [];
+  for (let n = tails.length ? tails[tails.length - 1] : -1; n >= 0; n = prev[n]) out.push(pins[n]);
+  return out.reverse();
 }
 
 // A paragraph of the source text made legible, its marks kept visible.

@@ -576,6 +576,62 @@ def test_a_comparison_version_beside_the_working_copy(server, client, env, engin
 
 
 @pytest.mark.parametrize("engine", ENGINES)
+def test_the_comparison_version_pairs_by_marks_across_a_split_paragraph(server, client, env, engine, monkeypatch):
+    from translatio import models, translate
+    from test_api import _to_preparation
+    pid = _to_preparation(client, env)
+
+    def fake(provider, conf, model, system, parts, **kw):
+        batch = translate.SPLIT.split(parts[-1]["text"])
+        out = [p.replace(": ", ": DE ", 1) if p.startswith("[^") else "DE " + p for p in batch]
+        return models.Reply("\n\n===PARAGRAPH_BREAK===\n\n".join(out), 10, 10)
+
+    monkeypatch.setattr(models, "complete", fake)
+    wait(client, client.post(f"/api/projects/{pid}/translation/run").json()["id"])
+    # the working copy: one paragraph split in two, another changed
+    d = client.get(f"/api/projects/{pid}/text/translation").json()
+    first = d["versions"][-1]["n"]
+    split = d["text"].replace("[^1] Its builders", "[^1]\n\nIts builders", 1).replace("DE The senate met", "Der Senat tagte")
+    assert split.count("\n\n") == d["text"].count("\n\n") + 1
+    assert client.put(f"/api/projects/{pid}/text/translation", json={"text": split, "sha": d["sha"]}).status_code == 200
+
+    with pw_api.sync_playwright() as pw:
+        try:
+            browser = getattr(pw, engine).launch()
+        except Exception as e:
+            pytest.skip(f"{engine} not available: {e}")
+        page = browser.new_page(viewport={"width": 1600, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script(f"localStorage.setItem('translatio.lang','en');"
+                             f"localStorage.setItem('translatio.compare.{pid}', JSON.stringify({{on: true, n: {first}}}))")
+        page.goto(f"{server}/#/p/{pid}/translation")
+        page.wait_for_selector(".cmp-box .cmp-par")
+        # one more paragraph in the working copy, yet the rest is paired
+        page.wait_for_selector(".cmp-hint >> text=0 paragraphs here and 1 in the working copy have no partner")
+        assert page.locator(".cmp-par.unpaired").count() == 0
+        assert page.locator(".cmp-box.locked").count() == 0
+        # the paragraph beside the split is paired loosely: no taking over
+        whole = page.locator(".cmp-par", has_text="DE The old temple stood")
+        assert "loose" in whole.get_attribute("class")
+        whole.hover()
+        assert whole.get_by_role("button", name="Take this paragraph into the working copy").is_hidden()
+        # a firm pair further on is taken over as before
+        sen = page.locator(".cmp-par", has_text="DE The senate met")
+        assert "loose" not in sen.get_attribute("class") and "same" not in sen.get_attribute("class")
+        sen.hover()
+        sen.get_by_role("button", name="Take this paragraph into the working copy").click()
+        page.wait_for_function("() => document.querySelector('.cm-content').innerText.includes('DE The senate met')")
+        assert "Der Senat tagte" not in page.locator(".cm-content").inner_text()
+        assert "same" in sen.get_attribute("class")
+        page.wait_for_timeout(1600)       # autosave
+        browser.close()
+        assert errors == []
+    text = client.get(f"/api/projects/{pid}/text/translation").json()["text"]
+    assert "DE The senate met" in text and "[^1]\n\nIts builders" in text
+
+
+@pytest.mark.parametrize("engine", ENGINES)
 def test_an_epub_master_without_page_images(server, client, env, engine):
     from test_readers import make_epub
     path = make_epub(env / "book.epub", {"ch.xhtml": "<h1>Title</h1><p>The old temple stood by the harbour.</p>"})

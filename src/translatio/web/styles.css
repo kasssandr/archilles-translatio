@@ -362,7 +362,9 @@ pre.briefing { white-space: pre-wrap; font: 12px/1.5 var(--mono); background: va
             border-radius: var(--radius); }
 .cmp-acts button.icon { padding: 1px 7px; font-size: 14px; }
 .cmp-par:hover .cmp-acts, .cmp-par:focus-within .cmp-acts { display: flex; }
-.cmp-box.locked .cmp-acts, .cmp-par.same .cmp-acts { display: none !important; }
+.cmp-par.unpaired { border-left: 3px dashed var(--hint); }
+.cmp-box.locked .cmp-acts, .cmp-par.same .cmp-acts, .cmp-par.unpaired .cmp-acts, .cmp-par.loose .cmp-acts { display: none !important; }
+.cmp-box.locked .cmp-par, .cmp-par.unpaired { cursor: default !important; }
 
 /* stage 5: production */
 .production .checks { display: flex; flex-direction: column; gap: 2px; }
