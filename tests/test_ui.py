@@ -993,9 +993,14 @@ def test_hand_work_is_kept_when_leaving_and_asked_before_deleting(server, client
 
 
 @pytest.mark.parametrize("engine", ENGINES)
-def test_an_agents_work_behind_a_changed_text_is_shown_to_carry_over(server, client, env, engine):
+def test_an_agents_work_behind_a_changed_text_is_shown_to_carry_over(server, client, env, engine, monkeypatch):
+    from pathlib import Path
     from translatio import proposals, settings
     from translatio.project import Project, sha
+    # the panel shows an agent's work only where the agent is found: not left to
+    # whether a real Claude is installed (it is not on CI)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(env / "claude"))
+    settings.save({"assist": {"claude": {"command": str(Path(__file__).parent / "fake_claude.py")}}})
     pid = client.post("/api/projects", files={"file": ("a.md", b"# A\n\nText.\n\nMore text.\n", "text/markdown")}).json()["id"]
     wait(client, client.post(f"/api/projects/{pid}/scriptor").json()["id"])
     p = Project(settings.root() / pid)
