@@ -149,6 +149,10 @@ The view of stage 4 that sets the source text beside the translation, paragraph 
 paragraph, is the *parallel view*, *Synopse*; where it must be told apart from the setting,
 the second is the *parallel text (PDF)*, *Synopse (PDF)*.
 
+A held version of stage 4 shown in a third column beside the working copy, for reading
+and for taking over a paragraph, is the *comparison version*, *Vergleichsfassung*
+(`compare`, `cmp*` in code and CSS). It is chosen from the stage's versions, one at a time.
+
 ### Design
 
 How a PDF is set, beside which text and which setting (Scriptor: `--design`, `--font`,

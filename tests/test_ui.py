@@ -503,6 +503,79 @@ def test_parallel_view_paste_and_translate_anew(server, client, env, engine, mon
 
 
 @pytest.mark.parametrize("engine", ENGINES)
+def test_a_comparison_version_beside_the_working_copy(server, client, env, engine, monkeypatch):
+    from translatio import models, translate
+    from test_api import _to_preparation
+    pid = _to_preparation(client, env)
+
+    def fake(provider, conf, model, system, parts, **kw):
+        batch = translate.SPLIT.split(parts[-1]["text"])
+        out = [p.replace(": ", ": DE ", 1) if p.startswith("[^") else "DE " + p for p in batch]
+        return models.Reply("\n\n===PARAGRAPH_BREAK===\n\n".join(out), 10, 10)
+
+    monkeypatch.setattr(models, "complete", fake)
+    wait(client, client.post(f"/api/projects/{pid}/translation/run").json()["id"])
+    # a second version by hand, one paragraph changed
+    d = client.get(f"/api/projects/{pid}/text/translation").json()
+    assert "DE The senate met" in d["text"]
+    r = client.put(f"/api/projects/{pid}/text/translation",
+                   json={"text": d["text"].replace("DE The senate met", "Der Senat tagte"), "sha": d["sha"]})
+    assert r.status_code == 200
+    client.post(f"/api/projects/{pid}/text/translation/commit", json={"label": "by hand"})
+    versions = client.get(f"/api/projects/{pid}/text/translation").json()["versions"]
+    first, last = versions[0]["n"], versions[-1]["n"]
+    assert first != last
+
+    with pw_api.sync_playwright() as pw:
+        try:
+            browser = getattr(pw, engine).launch()
+        except Exception as e:
+            pytest.skip(f"{engine} not available: {e}")
+        page = browser.new_page(viewport={"width": 1600, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("localStorage.setItem('translatio.lang','en')")
+        page.goto(f"{server}/#/p/{pid}/translation")
+        page.wait_for_selector(".parallel .parallel-par")
+        assert not page.locator(".cmp").is_visible() and page.locator(".side").is_visible()
+
+        # open it: three columns, the side panel folded, the newest version shown
+        page.get_by_role("button", name="Compare", exact=True).click()
+        page.wait_for_selector(".cmp-box .cmp-par")
+        assert page.locator(".cmp").is_visible() and not page.locator(".side").is_visible()
+        assert page.locator(".parallel").is_visible()
+        assert page.locator(".cmp-select").input_value() == str(last)
+        assert page.locator(".cmp-select option").count() == len(versions)
+        page.wait_for_selector(".cmp-hint >> text=reads as the working copy")
+
+        # the first version, chosen in the list: only the changed paragraph stands out
+        page.locator(".cmp-select").select_option(str(first))
+        page.wait_for_selector(".cmp-par:not(.same) >> text=DE The senate met")
+        assert page.locator(".cmp-par:not(.same):not(.marks-only)").count() == 1
+        assert page.locator(".cmp-hint").is_hidden()
+
+        # taken over into the working copy; the paragraph then reads as there
+        par = page.locator(".cmp-par", has_text="DE The senate met")
+        par.hover()
+        par.get_by_role("button", name="Take this paragraph into the working copy").click()
+        page.wait_for_function("() => document.querySelector('.cm-content').innerText.includes('DE The senate met')")
+        assert "Der Senat tagte" not in page.locator(".cm-content").inner_text()
+        page.wait_for_selector(".cmp-hint >> text=reads as the working copy")
+
+        # the choice is kept: closed and opened again after a reload, it is still there
+        page.wait_for_timeout(1600)       # autosave
+        page.reload()
+        page.wait_for_selector(".cmp-box .cmp-par")
+        assert page.locator(".cmp-select").input_value() == str(first)
+        page.get_by_role("button", name="Close the comparison version").click()
+        assert not page.locator(".cmp").is_visible() and page.locator(".side").is_visible()
+        browser.close()
+        assert errors == []
+    text = client.get(f"/api/projects/{pid}/text/translation").json()["text"]
+    assert "DE The senate met" in text and "Der Senat tagte" not in text
+
+
+@pytest.mark.parametrize("engine", ENGINES)
 def test_an_epub_master_without_page_images(server, client, env, engine):
     from test_readers import make_epub
     path = make_epub(env / "book.epub", {"ch.xhtml": "<h1>Title</h1><p>The old temple stood by the harbour.</p>"})
