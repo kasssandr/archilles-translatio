@@ -593,6 +593,12 @@ def test_the_comparison_version_pairs_by_marks_across_a_split_paragraph(server, 
     first = d["versions"][-1]["n"]
     split = d["text"].replace("[^1] Its builders", "[^1]\n\nIts builders", 1).replace("DE The senate met", "Der Senat tagte")
     assert split.count("\n\n") == d["text"].count("\n\n") + 1
+    # a second version with one paragraph more still, to show the hint coming back
+    more = split.replace("theatre, as", "theatre,\n\nas", 1)
+    assert more != split
+    assert client.put(f"/api/projects/{pid}/text/translation", json={"text": more, "sha": d["sha"]}).status_code == 200
+    client.post(f"/api/projects/{pid}/text/translation/commit", json={"label": "more"})
+    d = client.get(f"/api/projects/{pid}/text/translation").json()
     assert client.put(f"/api/projects/{pid}/text/translation", json={"text": split, "sha": d["sha"]}).status_code == 200
 
     with pw_api.sync_playwright() as pw:
@@ -624,7 +630,16 @@ def test_the_comparison_version_pairs_by_marks_across_a_split_paragraph(server, 
         page.wait_for_function("() => document.querySelector('.cm-content').innerText.includes('DE The senate met')")
         assert "Der Senat tagte" not in page.locator(".cm-content").inner_text()
         assert "same" in sen.get_attribute("class")
+        # the hint, once read, is closed, and stays closed after a reload while the numbers stay
+        page.locator(".cmp-hint").get_by_role("button", name="Close the hint; it comes back when the numbers change").click()
+        assert page.locator(".cmp-hint").is_hidden()
         page.wait_for_timeout(1600)       # autosave
+        page.reload()
+        page.wait_for_selector(".cmp-box .cmp-par")
+        assert page.locator(".cmp-hint").is_hidden()
+        # another version: other numbers, the hint is back
+        page.locator(".cmp-select").select_option(index=0)
+        page.wait_for_selector(".cmp-hint >> text=2 paragraphs here and 1 in the working copy have no partner")
         browser.close()
         assert errors == []
     text = client.get(f"/api/projects/{pid}/text/translation").json()["text"]

@@ -1130,11 +1130,17 @@ async function reviewView(p, stage) {
       if (s) same++;
     });
     cmpBox.classList.toggle("locked", !cmpPairs.length);
-    cmpHint.innerHTML = "";
     const n = cmpPars.length - cmpPairs.length, m = own.length - cmpPairs.length;
-    if (cmpPars.length && !cmpPairs.length) cmpHint.append(h("div", {}, t("cmp_none")));
-    else if (n || m) cmpHint.append(h("div", {}, t("cmp_unpaired", { n, m })));
-    else if (same === cmpEls.length) cmpHint.append(h("div", {}, t("cmp_identical")));
+    const [kind, msg] = cmpPars.length && !cmpPairs.length ? ["none", t("cmp_none")]
+      : n || m ? ["unpaired", t("cmp_unpaired", { n, m })]
+      : same === cmpEls.length ? ["identical", t("cmp_identical")] : [null, null];
+    // Once read, the hint can be closed; it stays away for this version and
+    // these numbers, and comes back when they change.
+    const sig = `${cmpN}|${kind}|${n}|${m}`, hintKey = `compareHint.${pid}`;
+    cmpHint.innerHTML = "";
+    if (kind && pref(hintKey, null) !== sig) cmpHint.append(h("div", { class: "cmp-hint-row" }, h("span", {}, msg),
+      h("button", { class: "icon", title: t("cmp_hint_close"), "aria-label": t("cmp_hint_close"),
+        onclick: () => { keep(hintKey, sig); cmpHint.innerHTML = ""; cmpHint.hidden = true; } }, "×")));
     cmpHint.hidden = !cmpHint.childNodes.length;
   }
   function takeCmp(k) {
