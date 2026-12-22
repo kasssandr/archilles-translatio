@@ -348,6 +348,11 @@ pre.briefing { white-space: pre-wrap; font: 12px/1.5 var(--mono); background: va
 .review.cmp-on > .cmp { display: flex; }
 .review.cmp-on > .cmp-splitter { display: block; }
 .cmp .cmp-label { font-weight: 600; white-space: nowrap; }
+.cmp-hint { padding-right: 4px; }
+.cmp-hint-row { display: flex; align-items: flex-start; gap: 6px; width: 100%; }
+.cmp-hint-row > span { flex: 1; }
+.parallel-hint .cmp-hint-row button.icon { flex: none; padding: 0 6px; font-size: 14px; line-height: 1.3; border: none; background: transparent; color: var(--muted); }
+.parallel-hint .cmp-hint-row button.icon:hover { color: var(--text); }
 .cmp .cmp-select { flex: 1 1 0; min-width: 0; font-size: 13px; padding: 2px 4px; }
 .cmp-btn.on { background: var(--panel-2); font-weight: 600; }
 .cmp-box { flex: 1; overflow: auto; position: relative; background: var(--panel); padding: 12px 14px 45vh; line-height: 1.55; }
@@ -362,7 +367,9 @@ pre.briefing { white-space: pre-wrap; font: 12px/1.5 var(--mono); background: va
             border-radius: var(--radius); }
 .cmp-acts button.icon { padding: 1px 7px; font-size: 14px; }
 .cmp-par:hover .cmp-acts, .cmp-par:focus-within .cmp-acts { display: flex; }
-.cmp-box.locked .cmp-acts, .cmp-par.same .cmp-acts { display: none !important; }
+.cmp-par.unpaired { border-left: 3px dashed var(--hint); }
+.cmp-box.locked .cmp-acts, .cmp-par.same .cmp-acts, .cmp-par.unpaired .cmp-acts, .cmp-par.loose .cmp-acts { display: none !important; }
+.cmp-box.locked .cmp-par, .cmp-par.unpaired { cursor: default !important; }
 
 /* stage 5: production */
 .production .checks { display: flex; flex-direction: column; gap: 2px; }
