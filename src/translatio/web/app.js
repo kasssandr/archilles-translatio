@@ -502,15 +502,31 @@ async function reviewView(p, stage) {
   const tabsBar = h("div", { class: "tabs" });
   const sideBody = h("div", { class: "side-body" });
   const side = h("section", { class: "pane side" }, tabsBar, sideBody);
-  const grid = h("div", { class: "review" }, left, splitter, middle, side);
+  // stage 4: the comparison version, a held version beside the working copy
+  const cmpSplitter = h("div", { class: "cmp-splitter", title: t("cmp_splitter"), role: "separator", "aria-orientation": "vertical" });
+  const cmpHead = h("div", { class: "pane-head" });
+  const cmpHint = h("div", { class: "parallel-hint cmp-hint", hidden: true });
+  const cmpBox = h("div", { class: "cmp-box" });
+  const cmp = h("section", { class: "pane cmp" }, cmpHead, cmpHint, cmpBox);
+  const cmpTexts = new Map(), cmpKey = `compare.${pid}`;
+  const vName = (n) => `v${String(n).padStart(3, "0")}`;
+  const cmpSel = h("select", { class: "cmp-select", title: t("cmp_choose"), "aria-label": t("cmp_choose"), onchange: () => cmpLoad(+cmpSel.value) });
+  const cmpBtn = h("button", { class: "cmp-btn", title: t("cmp_show_title"), onclick: () => setCmp(!cmpOn) }, t("cmp_show"));
+  cmpHead.append(h("span", { class: "cmp-label" }, t("cmp_title")), cmpSel,
+    h("button", { class: "icon", title: t("cmp_hide"), "aria-label": t("cmp_hide"), onclick: () => setCmp(false) }, "×"));
+  const grid = h("div", { class: "review" }, left, splitter, middle, cmpSplitter, cmp, side);
   main.append(grid);
 
   // the layout: the PDF can be hidden, the divider dragged, the side panel folded
   const pref = (k, d) => { const v = localStorage.getItem("translatio." + k); return v === null ? d : JSON.parse(v); };
   const keep = (k, v) => localStorage.setItem("translatio." + k, JSON.stringify(v));
   let resync = () => {};   // set once the editor stands
+  let cmpOn = false;       // the comparison version shown: the side panel folds for it, without that being kept
   function setPdf(on) { grid.classList.toggle("pdf-hidden", !on); keep("pdf", on); if (on) requestAnimationFrame(() => { sizePages(); resync(); }); }
-  function setSide(on) { grid.classList.toggle("side-hidden", !on); keep("side", on); }
+  function setSide(on, store = !cmpOn) { grid.classList.toggle("side-hidden", !on); if (store) keep("side", on); }
+  // with the comparison version there are three columns, and the left one keeps its own width
+  const leftKey = () => (cmpOn ? "leftWidth3" : "leftWidth");
+  const leftDefault = () => (cmpOn ? 0.3 : 0.44);
   function setLeftWidth(frac) {
     frac = Math.min(0.75, Math.max(0.15, frac));
     grid.style.setProperty("--left-w", `${(frac * 100).toFixed(2)}%`);
@@ -527,12 +543,35 @@ async function reviewView(p, stage) {
       splitter.releasePointerCapture(ev.pointerId);
       splitter.removeEventListener("pointermove", move); splitter.removeEventListener("pointerup", up);
       grid.classList.remove("dragging");
-      keep("leftWidth", setLeftWidth((e.clientX - box.left) / box.width));
+      keep(leftKey(), setLeftWidth((e.clientX - box.left) / box.width));
       resync();
     };
     splitter.addEventListener("pointermove", move); splitter.addEventListener("pointerup", up);
   });
-  splitter.addEventListener("dblclick", () => { keep("leftWidth", setLeftWidth(0.44)); });
+  splitter.addEventListener("dblclick", () => { keep(leftKey(), setLeftWidth(leftDefault())); });
+  function setCmpWidth(frac) {
+    frac = Math.min(0.6, Math.max(0.15, frac));
+    grid.style.setProperty("--cmp-w", `${(frac * 100).toFixed(2)}%`);
+    return frac;
+  }
+  setCmpWidth(pref("cmpWidth", 0.3));
+  cmpSplitter.addEventListener("pointerdown", (ev) => {
+    ev.preventDefault();
+    cmpSplitter.setPointerCapture(ev.pointerId);
+    grid.classList.add("dragging");
+    const box = grid.getBoundingClientRect(), right = cmp.getBoundingClientRect().right;
+    const at = (e) => (right - e.clientX) / box.width;
+    const move = (e) => setCmpWidth(at(e));
+    const up = (e) => {
+      cmpSplitter.releasePointerCapture(ev.pointerId);
+      cmpSplitter.removeEventListener("pointermove", move); cmpSplitter.removeEventListener("pointerup", up);
+      grid.classList.remove("dragging");
+      keep("cmpWidth", setCmpWidth(at(e)));
+      resync(); cmpFollow();
+    };
+    cmpSplitter.addEventListener("pointermove", move); cmpSplitter.addEventListener("pointerup", up);
+  });
+  cmpSplitter.addEventListener("dblclick", () => { keep("cmpWidth", setCmpWidth(0.3)); });
 
   // pages on the left, zoomable
   const figs = [];
@@ -615,10 +654,13 @@ async function reviewView(p, stage) {
     doc: data.text,
     onChange: () => {
       dirty = true; status.textContent = t("unsaved"); clearTimeout(saveTimer); saveTimer = setTimeout(save, 1200);
-      if (parallel) { clearTimeout(spanTimer); spanTimer = setTimeout(refreshSpans, 400); }
+      if (parallel || cmpOn) { clearTimeout(spanTimer); spanTimer = setTimeout(refreshSpans, 400); }
     },
-    onBubble: (id) => { showTab(notes.some((x) => x.id === id) ? "notes" : bookmarks.some((x) => x.id === id) ? "bookmarks" : "findings", id); },
-    onScroll: () => { syncFrom("editor"); lastSoon(); },
+    onBubble: (id) => {
+      if (grid.classList.contains("side-hidden")) setSide(true);   // a folded panel opens to show what was clicked
+      showTab(notes.some((x) => x.id === id) ? "notes" : bookmarks.some((x) => x.id === id) ? "bookmarks" : "findings", id);
+    },
+    onScroll: () => { syncFrom("editor"); cmpFollow(); lastSoon(); },
     onSelect: () => lastSoon(),
     onNote: () => addNote(),
     onBookmark: () => addBookmark(),
@@ -798,6 +840,7 @@ async function reviewView(p, stage) {
   async function reload() {
     const d = await api.get(`/api/projects/${pid}/text/${stage}`);
     sha = d.sha; findings = d.findings; notes = d.notes; versions = d.versions; bookmarks = d.bookmarks || [];
+    cmpOptions();
     if (d.text !== ed.text()) ed.setDoc(d.text);
     dirty = false; status.textContent = t("all_saved");
     ed.setItems(items()); renderTab(); refreshCounts(d.counts); loadLayout();
@@ -830,6 +873,9 @@ async function reviewView(p, stage) {
   }
   let parallelOn = false, parallelLayout = [], curPar = null;
   let lockUntil = 0, lockBy = "";
+  // the working copy's paragraphs of text, and those of the comparison version
+  let ownSp = [], cmpPars = [], cmpEls = [], cmpN = null, cmpPaired = false, cmpCurEl = null;
+  let cmpLockUntil = 0, cmpLockBy = "";
   const lay = () => (parallelOn ? parallelLayout : layout);
   const leftBox = () => (parallelOn ? parallelBox : pagesBox);
   const leftY = (par) => { if (par.el) return par.el.offsetTop; const f = figs[par.pos - 1]; return f ? f.offsetTop + par.y * f.offsetHeight : 0; };
@@ -919,12 +965,14 @@ async function reviewView(p, stage) {
     } catch (e) { fail(e); }
   }
   function refreshSpans() {
-    if (!parallel) return;
     const text = ed.text();
     // Only paragraphs of text are paired. A line that is nothing but marks
     // (a page mark set by hand, a region) may be added, moved or dropped on
     // either side without putting the paragraphs out of step.
-    const own = parSpans(text).filter((sp) => !MARKS_ONLY.test(text.slice(sp.from, sp.to)));
+    ownSp = parSpans(text).filter((sp) => !MARKS_ONLY.test(text.slice(sp.from, sp.to)));
+    cmpMark(text);
+    if (!parallel) return;
+    const own = ownSp;
     const wanted = parallel.paragraphs.map((x, i) => i).filter((i) => !MARKS_ONLY.test(parallel.paragraphs[i].src));
     parCount = { now: own.length, source: wanted.length };
     parAligned = own.length === wanted.length;
@@ -1028,6 +1076,125 @@ async function reviewView(p, stage) {
       result); });
   }
 
+  // stage 4: the comparison version, a held version beside the working copy,
+  // for reading. Its paragraph k goes with paragraph k of the working copy as
+  // long as both have as many; it can then be taken over, and it scrolls along.
+  function cmpOptions() {
+    if (stage !== "translation") return;
+    cmpSel.innerHTML = "";
+    for (const v of versions.slice().reverse()) cmpSel.append(h("option", { value: v.n, selected: v.n === cmpN },
+      [vName(v.n), v.created.slice(0, 16).replace("T", " "), t("v_" + v.author) + (v.model ? ` (${v.model})` : ""), v.label].filter(Boolean).join(" · ")));
+  }
+  async function cmpLoad(n) {
+    if (!versions.some((v) => v.n === n)) n = versions.length ? versions[versions.length - 1].n : null;
+    if (n == null) return;
+    cmpN = n; cmpSel.value = String(n); keep(cmpKey, { on: cmpOn, n });
+    let text = cmpTexts.get(n);
+    if (text == null) {
+      try { text = (await api.get(`/api/projects/${pid}/text/${stage}/versions/${n}`)).text; } catch (e) { return fail(e); }
+      cmpTexts.set(n, text);     // a held version never changes
+      if (cmpN !== n) return;    // another one was chosen meanwhile
+    }
+    cmpBox.innerHTML = ""; cmpPars = []; cmpEls = []; cmpCurEl = null;
+    for (const sp of parSpans(text)) {
+      const src = text.slice(sp.from, sp.to);
+      if (MARKS_ONLY.test(src)) { cmpBox.append(h("div", { class: "cmp-par marks-only", html: mdHtml(src) })); continue; }
+      const k = cmpPars.length;
+      cmpPars.push(src);
+      const el = h("div", { class: "cmp-par", onclick: () => { if (cmpPaired) ed.reveal(ownSp[k].from, ownSp[k].to); } },
+        h("div", { class: "parallel-text", html: mdHtml(src) }),
+        h("span", { class: "cmp-acts" }, h("button", { class: "icon", title: t("cmp_take"), "aria-label": t("cmp_take"),
+          onclick: (e) => { e.stopPropagation(); takeCmp(k); } }, "⇐")));
+      cmpEls.push(el); cmpBox.append(el);
+    }
+    refreshSpans();
+    requestAnimationFrame(() => cmpFollow(true));
+  }
+  // paired or not, and which paragraphs read as in the working copy
+  function cmpMark(text) {
+    if (!cmpOn) return;
+    cmpPaired = cmpPars.length > 0 && cmpPars.length === ownSp.length;
+    let same = 0;
+    cmpEls.forEach((el, k) => {
+      const s = cmpPaired && text.slice(ownSp[k].from, ownSp[k].to) === cmpPars[k];
+      el.classList.toggle("same", s);
+      if (s) { el.title = t("cmp_same"); same++; } else el.removeAttribute("title");
+    });
+    cmpBox.classList.toggle("locked", !cmpPaired);
+    cmpHint.innerHTML = "";
+    if (cmpPars.length && !cmpPaired) cmpHint.append(h("div", {}, t("cmp_count", { v: cmpPars.length, now: ownSp.length })));
+    else if (cmpPaired && same === cmpEls.length) cmpHint.append(h("div", {}, t("cmp_identical")));
+    cmpHint.hidden = !cmpHint.childNodes.length;
+  }
+  function takeCmp(k) {
+    refreshSpans();
+    if (!cmpPaired) { toast(t("cmp_count", { v: cmpPars.length, now: ownSp.length }), true); return; }
+    const sp = ownSp[k], txt = cmpPars[k];
+    ed.replace(sp.from, sp.to, txt);
+    refreshSpans();
+    ed.reveal(sp.from, sp.from + txt.length);
+    toast(t("cmp_taken", { n: k + 1, v: vName(cmpN) }));
+  }
+  function cmpCur(k) {
+    const el = cmpEls[k] || null;
+    if (el === cmpCurEl) return;
+    if (cmpCurEl) cmpCurEl.classList.remove("cur");
+    cmpCurEl = el;
+    if (el) el.classList.add("cur");
+  }
+  // coupled scrolling, as between the editor and the left pane
+  function cmpFollow(force = false) {
+    if (!cmpOn || !cmpPaired) return;
+    const now = performance.now();
+    if (!force && now < cmpLockUntil && cmpLockBy === "cmp") return;
+    const sv = ed.view.scrollDOM, rE = sv.clientHeight * 0.3;
+    const hRef = sv.getBoundingClientRect().top + rE - ed.view.documentTop;
+    const pos = ed.view.lineBlockAtHeight(hRef).from;
+    const k = Math.max(0, parIndex(ownSp, (x) => x.from <= pos)), a = ownSp[k], b = ownSp[k + 1];
+    const e0 = edH(a.from), e1 = b ? edH(b.from) : e0 + 60;
+    const fr = Math.min(1, Math.max(0, (hRef - e0) / Math.max(1, e1 - e0)));
+    cmpCur(k);
+    if (!coupleBox.checked) return;
+    const c0 = cmpEls[k].offsetTop, c1 = cmpEls[k + 1] ? cmpEls[k + 1].offsetTop : c0 + 40;
+    cmpLockBy = "editor"; cmpLockUntil = now + 150;
+    cmpBox.scrollTop = c0 + fr * (c1 - c0) - cmpBox.clientHeight * 0.3;
+  }
+  cmpBox.addEventListener("scroll", () => {
+    if (!cmpOn || !cmpPaired) return;
+    const now = performance.now();
+    if (now < cmpLockUntil && cmpLockBy !== "cmp") return;
+    const yRef = cmpBox.scrollTop + cmpBox.clientHeight * 0.3;
+    const k = Math.max(0, parIndex(cmpEls, (el) => el.offsetTop <= yRef)), a = cmpEls[k], b = cmpEls[k + 1];
+    const c0 = a.offsetTop, c1 = b ? b.offsetTop : c0 + 40;
+    const fr = Math.min(1, Math.max(0, (yRef - c0) / Math.max(1, c1 - c0)));
+    cmpCur(k);
+    if (!coupleBox.checked) return;
+    const e0 = edH(ownSp[k].from), e1 = ownSp[k + 1] ? edH(ownSp[k + 1].from) : e0 + 60, hT = e0 + fr * (e1 - e0);
+    cmpLockBy = "cmp"; cmpLockUntil = now + 150;
+    const sv = ed.view.scrollDOM;
+    sv.scrollTop += (ed.view.documentTop + hT) - (sv.getBoundingClientRect().top + sv.clientHeight * 0.3);
+  }, { passive: true });
+  function setCmp(on) {
+    if (on && !versions.length) return;
+    cmpOn = on;
+    grid.classList.toggle("cmp-on", on);
+    cmpBtn.classList.toggle("on", on);
+    setSide(on ? false : pref("side", true), false);
+    setLeftWidth(pref(leftKey(), leftDefault()));
+    keep(cmpKey, { on, n: cmpN });
+    if (on) {
+      cmpOptions();
+      if (!cmpEls.length) cmpLoad(cmpN);
+      else { refreshSpans(); requestAnimationFrame(() => cmpFollow(true)); }
+    }
+    requestAnimationFrame(() => { if (!parallelOn && !grid.classList.contains("pdf-hidden")) sizePages(); resync(); });
+  }
+  if (stage === "translation") {
+    const c = pref(cmpKey, {});
+    cmpN = c.n ?? null;
+    if (c.on) setCmp(true);
+  }
+
   // buttons
   headBtns.append(...[
     h("button", { onclick: addNote, title: keysFor(t("note_key")) }, t("note_add")),
@@ -1035,6 +1202,7 @@ async function reviewView(p, stage) {
     stage === "master" && !noPages ? h("button", { onclick: correctionDialog }, t("correction")) : null,
     h("button", { onclick: holdVersion, title: t("hold_version") }, t("hold_version")),
     typeWrap,
+    stage === "translation" ? cmpBtn : null,
     h("span", { class: "spacer" }), status,
     h("button", { class: "primary", onclick: closeThisStage }, t("close_short")),
     showSideBtn].filter(Boolean));   // append() would write a null out as the word
@@ -1043,7 +1211,7 @@ async function reviewView(p, stage) {
     try {
       await flush();
       const r = await api.post(`/api/projects/${pid}/text/${stage}/commit`, { label: "" });
-      versions = r.versions; renderTab();
+      versions = r.versions; renderTab(); cmpOptions();
       toast(r.version ? t("held", { n: r.version }) : t("nothing_to_hold"));
     } catch (e) { fail(e); }
   }

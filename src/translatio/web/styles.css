@@ -113,9 +113,9 @@ h2 { font-size: 15px; font-weight: 600; margin: 24px 0 10px; }
 .review.pdf-hidden > .left, .review.pdf-hidden > .splitter { display: none; }
 .review .show-pdf, .review .show-side { display: none; }
 .review.pdf-hidden .show-pdf, .review.side-hidden:not(.no-side) .show-side { display: inline-block; }
-.splitter { flex: 0 0 6px; cursor: col-resize; background: var(--panel-2); border-right: 1px solid var(--line);
+.splitter, .cmp-splitter { flex: 0 0 6px; cursor: col-resize; background: var(--panel-2); border-right: 1px solid var(--line);
             touch-action: none; }
-.splitter:hover, .review.dragging .splitter { background: var(--accent); opacity: .6; }
+.splitter:hover, .review.dragging .splitter, .cmp-splitter:hover, .review.dragging .cmp-splitter { background: var(--accent); opacity: .6; }
 .review.dragging { cursor: col-resize; user-select: none; }
 .review.dragging iframe, .review.dragging img { pointer-events: none; }
 .review > .left { border-right: none; }
@@ -341,6 +341,28 @@ pre.briefing { white-space: pre-wrap; font: 12px/1.5 var(--mono); background: va
 .redo-cmp textarea { min-height: 100%; }
 .issues { color: var(--error); margin: 6px 0; padding-left: 18px; }
 .review.no-pages > .left, .review.no-pages > .splitter, .review.no-pages .show-pdf { display: none !important; }
+
+/* stage 4: the comparison version, a held version beside the working copy, for reading */
+.review > .cmp { flex: 0 0 var(--cmp-w, 30%); display: none; }
+.review > .cmp-splitter { display: none; border-right: none; }   /* the editor's edge is its line, as the left divider's is */
+.review.cmp-on > .cmp { display: flex; }
+.review.cmp-on > .cmp-splitter { display: block; }
+.cmp .cmp-label { font-weight: 600; white-space: nowrap; }
+.cmp .cmp-select { flex: 1 1 0; min-width: 0; font-size: 13px; padding: 2px 4px; }
+.cmp-btn.on { background: var(--panel-2); font-weight: 600; }
+.cmp-box { flex: 1; overflow: auto; position: relative; background: var(--panel); padding: 12px 14px 45vh; line-height: 1.55; }
+.cmp-par { position: relative; padding: 6px 10px; border-left: 3px solid transparent; border-radius: 0 var(--radius) var(--radius) 0;
+           margin-bottom: 10px; }
+.cmp-box:not(.locked) .cmp-par:not(.marks-only) { cursor: pointer; }
+.cmp-par:not(.marks-only):hover { background: var(--panel-2); }
+.cmp-par.cur { border-left-color: var(--accent); }
+.cmp-par.same { color: var(--muted); }
+.cmp-par.marks-only { color: var(--muted); font-size: 12px; padding-top: 0; padding-bottom: 0; margin-bottom: 6px; }
+.cmp-acts { position: absolute; top: 2px; right: 2px; display: none; background: var(--panel); border: 1px solid var(--line);
+            border-radius: var(--radius); }
+.cmp-acts button.icon { padding: 1px 7px; font-size: 14px; }
+.cmp-par:hover .cmp-acts, .cmp-par:focus-within .cmp-acts { display: flex; }
+.cmp-box.locked .cmp-acts, .cmp-par.same .cmp-acts { display: none !important; }
 
 /* stage 5: production */
 .production .checks { display: flex; flex-direction: column; gap: 2px; }
