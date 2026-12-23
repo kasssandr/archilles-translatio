@@ -955,11 +955,13 @@ async function reviewView(p, stage, sub) {
       parallel = ps;
       parallelEls = parallel.paragraphs.map((x, i) => {
         const acts = x.marks_only ? null : h("span", { class: "parallel-acts" },
+          h("button", { class: "icon edit", title: t("parallel_edit"), "aria-label": t("parallel_edit"), onclick: (e) => { e.stopPropagation(); editSource(i); } }, "✎"),
           h("button", { class: "icon", title: t("parallel_copy"), "aria-label": t("parallel_copy"), onclick: (e) => { e.stopPropagation(); copyPar(i); } }, "⧉"),
           h("button", { class: "icon", title: t("parallel_paste"), "aria-label": t("parallel_paste"), onclick: (e) => { e.stopPropagation(); pasteDialog(i); } }, "⇲"),
           h("button", { class: "icon", title: t("parallel_redo"), "aria-label": t("parallel_redo"), onclick: (e) => { e.stopPropagation(); redoDialog(i); } }, "↻"));
         const el = h("div", { class: `parallel-par ${x.marks_only ? "marks-only" : ""} ${x.status === "failed" ? "failed" : ""}`, "data-i": i,
-          onclick: () => { const sp = spans[i]; if (sp && parAligned) ed.reveal(sp.from, sp.to); } },
+          onclick: () => { const sp = spans[i]; if (sp && parAligned && !parallelEls[i].classList.contains("editing")) ed.reveal(sp.from, sp.to); },
+          ondblclick: (e) => { if (!x.marks_only && !e.target.closest("textarea, button")) editSource(i); } },
           h("div", { class: "parallel-text", html: mdHtml(x.src) }), acts);
         parallelBox.append(el);
         return el;
@@ -1000,6 +1002,40 @@ async function reviewView(p, stage, sub) {
     refreshSpans();
     ed.reveal(sp.from, sp.from + text.trim().length);
     toast(t("parallel_applied", { n: i + 1 }));
+  }
+  // A slip of the source text, seen while translating, corrected where it is
+  // seen: into the source text, and from there offered for the master.
+  function editSource(i) {
+    const el = parallelEls[i];
+    if (el.classList.contains("editing")) return;
+    const body = el.querySelector(".parallel-text");
+    const ta = h("textarea", { class: "parallel-edit", spellcheck: "false" });
+    ta.value = parallel.paragraphs[i].src;
+    const fit = () => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + 2 + "px"; };
+    const done = () => { el.classList.remove("editing"); body.innerHTML = mdHtml(parallel.paragraphs[i].src); };
+    const save = async () => {
+      if (/\n[ \t]*\n/.test(ta.value.trim())) return toast(t("parallel_src_blank"), true);
+      try {
+        const r = await api.post(`/api/projects/${pid}/translation/paragraphs/${i}/source`, { text: ta.value });
+        parallel.paragraphs[i] = { ...parallel.paragraphs[i], src: r.src, plain: r.plain };
+        done();
+        if (r.version) toast(t("parallel_src_saved", { n: i + 1 }));
+        if (r.upstream !== p.upstream) { p.upstream = r.upstream; setTop(p, stage); }
+      } catch (e) { fail(e); }
+    };
+    ta.addEventListener("input", fit);
+    ta.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { e.preventDefault(); done(); }
+      else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
+    });
+    ta.addEventListener("click", (e) => e.stopPropagation());
+    el.classList.add("editing");
+    body.innerHTML = "";
+    body.append(ta, h("div", { class: "parallel-edit-row" },
+      h("button", { class: "primary small", onclick: (e) => { e.stopPropagation(); save(); } }, t("save")),
+      h("button", { class: "ghost small", onclick: (e) => { e.stopPropagation(); done(); } }, t("cancel")),
+      h("span", { class: "small muted" }, t("parallel_src_hint"))));
+    requestAnimationFrame(() => { fit(); ta.focus(); });
   }
   async function copyPar(i) {
     const txt = parallel.paragraphs[i].plain;

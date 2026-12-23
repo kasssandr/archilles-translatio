@@ -5,6 +5,7 @@ Skipped where Playwright or its browsers are not installed; CI installs them.
 
 import json
 import os
+import re
 import socket
 import threading
 import time
@@ -548,6 +549,57 @@ def test_parallel_view_paste_and_translate_anew(server, client, env, engine, mon
         assert errors == []
     text = client.get(f"/api/projects/{pid}/text/translation").json()["text"]
     assert "am Hafen.[^1] Seine Erbauer" in text and "versammelte sich in der Basilika.[^2]" in text
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_slip_of_the_source_text_is_corrected_in_the_parallel_view(server, client, env, engine, monkeypatch):
+    from test_api import _translated
+    pid = _translated(client, env, monkeypatch)
+    before = client.get(f"/api/projects/{pid}/text/translation").json()["text"]
+    with pw_api.sync_playwright() as pw:
+        try:
+            browser = getattr(pw, engine).launch()
+        except Exception as e:
+            pytest.skip(f"{engine} not available: {e}")
+        page = browser.new_page(viewport={"width": 1400, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("localStorage.setItem('translatio.lang','en')")
+        page.goto(f"{server}/#/p/{pid}/translation")
+        page.wait_for_selector(".parallel .parallel-par")
+        sen = page.locator(".parallel-par", has_text="The senate met")
+
+        # Esc leaves it as it was
+        sen.locator(".parallel-text").dblclick()
+        page.locator(".parallel-edit").press("Escape")
+        assert page.locator(".parallel-edit").count() == 0 and "The senate met" in sen.inner_text()
+
+        # the pencil, then Ctrl+Enter: into the source text, the translation untouched
+        sen.hover()
+        sen.get_by_role("button", name=re.compile("^Correct the source text here")).click()
+        box = page.locator(".parallel-edit")
+        assert box.input_value() == "The senate met in the basilica.[^2]"
+        box.fill("The Senate met in the new basilica.[^2]")
+        box.press("Control+Enter")
+        page.wait_for_selector(".parallel-edit", state="detached")
+        assert "The Senate met in the new basilica." in sen.inner_text()
+        page.locator(".toast", has_text="Paragraph").wait_for()
+        now = client.get(f"/api/projects/{pid}").json()["upstream"]
+        page.wait_for_function(f"() => document.querySelector('.stagebar .up-badge')?.textContent === '{now}'")
+        assert page.locator(".parallel-hint", has_text="changed").count() == 0
+
+        # a blank line would make two paragraphs: refused before it is sent
+        sen.locator(".parallel-text").dblclick()
+        page.locator(".parallel-edit").fill("The Senate met.\n\nIn the basilica.[^2]")
+        page.get_by_role("button", name="Save", exact=True).click()
+        page.locator(".toast", has_text="stage 3").wait_for()
+        assert page.locator(".parallel-edit").count() == 1
+        browser.close()
+        assert errors == []
+    assert client.get(f"/api/projects/{pid}/text/translation").json()["text"] == before
+    assert "The Senate met in the new basilica.[^2]" in client.get(f"/api/projects/{pid}/text/preparation").json()["text"]
+    prop = client.post(f"/api/projects/{pid}/upstream").json()["proposal"]
+    assert any("new basilica" in hk["new"] for hk in client.get(f"/api/projects/{pid}/proposals/{prop}").json()["hunks"])
 
 
 @pytest.mark.parametrize("engine", ENGINES)

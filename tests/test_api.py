@@ -374,6 +374,35 @@ def test_parallel_view_paragraphs_one_to_one(client, env, monkeypatch):
     assert "<dnt>" not in strabo["plain"]
 
 
+def test_a_slip_of_the_source_text_is_corrected_beside_the_translation(client, env, monkeypatch):
+    pid = _translated(client, env, monkeypatch)
+    view = client.get(f"/api/projects/{pid}/translation/paragraphs").json()["paragraphs"]
+    i = next(k for k, x in enumerate(view) if x["src"].startswith("The senate"))
+    fixed = view[i]["src"].replace("The senate", "The Senate", 1)
+    before = client.get(f"/api/projects/{pid}/text/translation").json()["text"]
+    n = len(client.get(f"/api/projects/{pid}/text/preparation").json()["versions"])
+
+    r = client.post(f"/api/projects/{pid}/translation/paragraphs/{i}/source", json={"text": fixed}).json()
+    assert r["src"] == fixed and r["plain"] == "The Senate met in the basilica." and r["upstream"] >= 1
+    # into the source text, as a version of its own; the translation untouched
+    prep = client.get(f"/api/projects/{pid}/text/preparation").json()
+    assert fixed in prep["text"] and len(prep["versions"]) == n + 1
+    assert prep["versions"][-1]["label"] == f"paragraph {i + 1} corrected beside the translation"
+    assert client.get(f"/api/projects/{pid}/text/translation").json()["text"] == before
+    # the run follows: nothing to translate anew
+    view = client.get(f"/api/projects/{pid}/translation/paragraphs").json()
+    assert not view["outdated"] and view["paragraphs"][i]["src"] == fixed
+    st = client.get(f"/api/projects/{pid}/translation/status").json()["run"]
+    assert not st["outdated"] and st["changed"] == 0
+    # the same text again holds nothing; a blank line is refused
+    assert client.post(f"/api/projects/{pid}/translation/paragraphs/{i}/source", json={"text": fixed}).json()["version"] is None
+    bad = client.post(f"/api/projects/{pid}/translation/paragraphs/{i}/source", json={"text": "The Senate met.\n\nIn the basilica."})
+    assert bad.status_code == 400 and "stage 3" in bad.json()["detail"]
+    # and the correction is offered for the master
+    prop = client.post(f"/api/projects/{pid}/upstream").json()["proposal"]
+    assert any("Senate" in hk["new"] for hk in client.get(f"/api/projects/{pid}/proposals/{prop}").json()["hunks"])
+
+
 def test_one_paragraph_anew_with_a_remark_and_another_model(client, env, monkeypatch):
     from translatio import models, settings
     pid = _translated(client, env, monkeypatch)

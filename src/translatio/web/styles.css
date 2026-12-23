@@ -326,7 +326,13 @@ pre.briefing { white-space: pre-wrap; font: 12px/1.5 var(--mono); background: va
             border-radius: var(--radius); }
 .parallel-acts button.icon { padding: 1px 7px; font-size: 14px; }
 .parallel-par:hover .parallel-acts, .parallel-par:focus-within .parallel-acts { display: flex; }
-.parallel.locked .parallel-acts { display: none !important; }
+.parallel.locked .parallel-acts button:not(.edit) { display: none; }
+.parallel-par.editing { background: var(--panel-2); border-left-color: var(--hint); }
+.parallel-par.editing .parallel-acts { display: none !important; }
+.parallel-edit { width: 100%; box-sizing: border-box; font: inherit; line-height: 1.5; padding: 6px 8px; resize: vertical;
+                 min-height: 4em; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--text); }
+.parallel-edit-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.parallel-edit-row .muted { margin-left: auto; }
 .s-ref { color: var(--accent); font-size: .72em; }
 .s-defnum { color: var(--accent); font-weight: 600; margin-right: 6px; }
 .s-page { font-size: 11px; color: var(--muted); background: var(--mark-bg); border-radius: 3px; padding: 0 4px; }

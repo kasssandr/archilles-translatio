@@ -163,7 +163,10 @@ A parallel-text page that needs more room than the original's has two forms (Scr
 
 The view of stage 4 that sets the source text beside the translation, paragraph by
 paragraph, is the *parallel view*, *Synopse*; where it must be told apart from the setting,
-the second is the *parallel text (PDF)*, *Synopse (PDF)*.
+the second is the *parallel text (PDF)*, *Synopse (PDF)*. A paragraph of the source text
+can be corrected there, where its slip is seen (`correct_source`): the correction goes into
+the source text, the run takes it without asking for a new translation, and it is offered
+for the master like any other correction from the source text.
 
 A held version of stage 4 shown in a third column beside the working copy, for reading
 and for taking over a paragraph, is the *comparison version*, *Vergleichsfassung*

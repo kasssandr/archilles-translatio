@@ -909,6 +909,15 @@ def translation_paste(pid: str, i: int, body: Paste):
         raise HTTPException(400, str(e))
 
 
+@app.post("/api/projects/{pid}/translation/paragraphs/{i}/source")
+def translation_source(pid: str, i: int, body: Paste):
+    """A paragraph of the source text corrected beside its translation."""
+    try:
+        return translate.correct_source(_project(pid), i, body.text)
+    except ProjectError as e:
+        raise HTTPException(400, str(e))
+
+
 class Imported(BaseModel):
     name: str = ""
     text: str
