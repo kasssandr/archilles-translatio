@@ -416,3 +416,18 @@ def test_a_thinking_model_is_asked_to_think_little_and_an_empty_answer_says_why(
     with pytest.raises(models.ModelError) as e:
         models.complete("gemini", {"api_key": "k"}, "empty", "S", [{"text": "x"}], thinking="low")
     assert "output limit" in str(e.value) and "16000 tokens" in str(e.value) and "thinking" in str(e.value)
+
+
+def test_an_authors_own_translation_marked_as_one_stage_3_added_is_found():
+    from translatio.translate import issues
+    # Collini: a French quotation and his own translation, in brackets or a paragraph of its own
+    src = "‘Mon drame sera d’être un mathématicien.’ [‘My tragedy will be to be a mathematician.’] [^559]"
+    out = "„Mon drame sera d’être un mathématicien.“ [Übers.: „Meine Tragödie wird sein, ein Mathematiker zu sein.“] [^559]"
+    assert [x["params"] for x in issues(src, out) if x["code"] == "tr_added"] == [{"label": "Übers."}]
+    assert not [x for x in issues("> [Men are left with two religions.]", "> [Die Menschen haben zwei Religionen.]")
+                if x["code"] == "tr_added"]
+    assert [x["code"] for x in issues("> [Men are left with two religions.]",
+                                      "> [Übers.: Die Menschen haben zwei Religionen.]")] == ["tr_added"]
+    # one stage 3 set is no finding, kept or with its tags gone
+    src = "the <dnt>templum Domini</dnt> <dnt>[Übers.: Tempel des Herrn]</dnt> stood"
+    assert issues(src, "der templum Domini [Übers.: Tempel des Herrn] stand") == []

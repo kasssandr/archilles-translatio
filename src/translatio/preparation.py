@@ -443,22 +443,34 @@ def briefing(project: Project, plan: dict | None = None) -> str:
     src = _lang_name(project.data.get("source_lang"))
     lab = label_for(project.target_lang)
     parts = [BRIEFING.rstrip(), "",
-             f"Source language: {src}. Target language: {tgt}.",
-             "",
-             f"6. A passage in a third language is protected with <dnt> and may be followed by",
-             f"   its translation in square brackets, [{lab}: …], protected as well. Keep both",
-             "   exactly where they stand; do not translate the passage a second time."]
+             f"Source language: {src}. Target language: {tgt}."]
+    rule = iter(range(6, 20))
+    # What stage 3 set into the source text, and only that: a rule on
+    # translations beside passages, given where there are none, taught a model
+    # to mark the author's own translations as such (Collini, December 2026);
+    # and what is so marked an edition takes for an addition of the editor.
+    if plan["passages"]:
+        if any(wanted(plan, x) and x.get("translation") for x in plan["passages"]):
+            parts += ["", f"{next(rule)}. A passage in a third language is protected with <dnt> and may be followed by",
+                      f"   its translation in square brackets, [{lab}: …], protected as well. Keep both",
+                      "   exactly where they stand; do not translate the passage a second time.",
+                      f"   Only these protected translations carry the label \"{lab}:\". A translation the",
+                      "   author gives himself, in brackets or in a paragraph of its own, is part of the",
+                      "   text: translate it like the rest, and never put that label in front of it."]
+        else:
+            parts += ["", f"{next(rule)}. A passage in a third language is protected with <dnt>. Keep it exactly",
+                      "   where it stands; do not translate it."]
     kept = [n for n in plan["names"] if n.get("keep", True) and n.get("form")]
     names = [n for n in kept if n.get("kind") != "term"]
     terms = [n for n in kept if n.get("kind") == "term"]
     if names:
-        parts += ["", f"7. In the running text and the notes' prose, write these names in the form",
+        parts += ["", f"{next(rule)}. In the running text and the notes' prose, write these names in the form",
                   f"   usual in {tgt}. Never change a name inside a bibliographic reference or",
                   "   inside <dnt>…</dnt>; there it stays as printed:"]
         parts += ["   Titles before a name (Rabbi, R., Rabban, King, Saint) stay as the text has them."]
         parts += [f"   {' / '.join(n['variants'])} -> {n['form']}" for n in names if n.get("variants")]
     if terms:
-        parts += ["", f"{8 if names else 7}. Render these technical terms in {tgt} as given, in the running text",
+        parts += ["", f"{next(rule)}. Render these technical terms in {tgt} as given, in the running text",
                   "   and the notes' prose; never inside <dnt>…</dnt>:"]
         parts += [f"   {' / '.join(n['variants'])} -> {n['form']}" for n in terms if n.get("variants")]
     if plan.get("extra", "").strip():
