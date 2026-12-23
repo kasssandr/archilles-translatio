@@ -198,6 +198,15 @@ h2 { font-size: 15px; font-weight: 600; margin: 24px 0 10px; }
          border-radius: 3px; padding: 0 3px; }
 .t-def { color: var(--muted); font-size: 13.5px; }
 .t-defnum { color: var(--accent); }
+.t-def.t-dim { opacity: .45; }
+.t-fn-block { margin: 2px 0 12px; padding: 4px 10px; border-left: 2px solid var(--line); background: var(--panel-2);
+              border-radius: 0 var(--radius) var(--radius) 0; font-size: 13px; line-height: 1.45; color: var(--muted); }
+.t-fn { display: flex; gap: 8px; padding: 1px 0; cursor: pointer; white-space: pre-wrap; }
+.t-fn:hover { color: var(--text); }
+.t-fn-num { flex: none; min-width: 1.6em; color: var(--accent); font-weight: 600; text-align: right; }
+.t-fn-missing, .t-fn-missing .t-fn-num { color: var(--error); }
+.t-fn-tip .t-fn-text { white-space: pre-wrap; max-width: 520px; max-height: 18em; overflow: auto; font-size: 13px; }
+.notes-btn.on { background: var(--panel-2); font-weight: 600; }
 .t-h { font-weight: 650; }
 .t-h1 { font-size: 1.35em; } .t-h2 { font-size: 1.18em; } .t-h3 { font-size: 1.05em; }
 .t-syntax { color: var(--muted); opacity: .55; }

@@ -635,6 +635,63 @@ def test_verses_joined_in_the_translation_are_taken_into_the_source_text(server,
 
 
 @pytest.mark.parametrize("engine", ENGINES)
+def test_a_note_is_read_at_its_reference(server, client, env, engine, monkeypatch):
+    from test_api import _translated
+    pid = _translated(client, env, monkeypatch)
+    with pw_api.sync_playwright() as pw:
+        try:
+            browser = getattr(pw, engine).launch()
+        except Exception as e:
+            pytest.skip(f"{engine} not available: {e}")
+        page = browser.new_page(viewport={"width": 1400, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("localStorage.setItem('translatio.lang','en')")
+        page.goto(f"{server}/#/p/{pid}/translation")
+        page.wait_for_selector(".cm-content")
+        head = "() => document.querySelector('.editor-wrap').cmEditorView.state.selection.main.head"
+        at = lambda s: page.evaluate(f"(s) => document.querySelector('.editor-wrap').cmEditorView.state.doc.toString().indexOf(s)", s)
+
+        # over a reference its note; Ctrl+click to the note and from its number back
+        ref = page.locator(".cm-content .t-ref").first
+        ref.hover()
+        tip = page.locator(".t-fn-tip")
+        tip.wait_for()
+        assert "Footnote 1 · Ctrl+click: to the footnote" in tip.inner_text() and "DE On the harbour see Smith." in tip.inner_text()
+        ref.click(modifiers=["ControlOrMeta"])
+        page.wait_for_function(f"() => ({head})() === {at('[^1]: DE On the harbour')}")
+        page.locator(".cm-content .t-defnum").first.click(modifiers=["ControlOrMeta"])
+        page.wait_for_function(f"() => ({head})() === {at('[^1] Its builders')}")
+
+        # the notes below their paragraphs, the definitions dimmed
+        page.get_by_role("button", name="Footnotes", exact=True).click()
+        blocks = page.locator(".t-fn-block")
+        blocks.first.wait_for()
+        assert blocks.count() == 2 and "1DE On the harbour see Smith." in blocks.first.inner_text().replace("\n", "")
+        assert page.locator(".cm-line.t-dim").count() >= 2
+        # a click on one goes to its definition
+        blocks.nth(1).locator(".t-fn").click()
+        page.wait_for_function(f"() => ({head})() === {at('[^2]: DE The basilica')}")
+        # they follow the text: a changed note, a reference without one
+        page.evaluate("""() => {
+            const v = document.querySelector('.editor-wrap').cmEditorView, d = v.state.doc.toString();
+            const i = d.indexOf('was new'), j = d.indexOf('came from afar.');
+            v.dispatch({changes: [{from: i, to: i + 7, insert: 'was quite new'}, {from: j + 15, insert: '[^9]'}]});
+        }""")
+        page.wait_for_function("() => [...document.querySelectorAll('.t-fn-block')].some((b) => b.innerText.includes('quite new'))")
+        assert page.locator(".t-fn-missing", has_text="no definition of this footnote").count() == 1
+        # kept on through a reload, and off again
+        page.reload()
+        page.wait_for_selector(".t-fn-block")
+        assert "on" in page.get_by_role("button", name="Footnotes", exact=True).get_attribute("class")
+        page.get_by_role("button", name="Footnotes", exact=True).click()
+        page.wait_for_selector(".t-fn-block", state="detached")
+        assert page.locator(".cm-line.t-dim").count() == 0
+        browser.close()
+        assert errors == []
+
+
+@pytest.mark.parametrize("engine", ENGINES)
 def test_a_comparison_version_beside_the_working_copy(server, client, env, engine, monkeypatch):
     from translatio import models, translate
     from test_api import _to_preparation
@@ -1168,7 +1225,7 @@ def test_hand_work_is_kept_when_leaving_and_asked_before_deleting(server, client
                        {"start": 3, "end": 3, "insert": ""}]
 
         # deleting a note asks first; "Cancel" keeps it
-        page.get_by_role("button", name="Notes").click()
+        page.get_by_role("button", name=re.compile(r"^Notes\b")).click()      # the tab, not "Footnotes"
         page.wait_for_selector(".item.note")
         page.locator(".item.note").get_by_role("button", name="Delete").click()
         page.wait_for_selector(".modal-back:not([hidden])")

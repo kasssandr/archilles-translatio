@@ -11,6 +11,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    # GitHub's macOS runners are often not to be had: the job waits for one
+    # and fails without a test having run. macOS still runs, but its failure
+    # no longer turns the whole run red; Linux and Windows decide.
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
