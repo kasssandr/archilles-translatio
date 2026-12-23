@@ -66,6 +66,10 @@ input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px s
 .stagebar .open .dot { border-color: var(--accent); background: var(--accent); }
 .stagebar .done .dot { border-color: var(--add); background: var(--add); }
 .stagebar .stale .dot { border-color: var(--hint); background: transparent; }
+.stagebar .up-badge { font-size: 11px; line-height: 1; padding: 2px 6px; border-radius: 9px; background: var(--hint-bg);
+                      color: var(--text); border: 1px solid var(--hint); font-weight: 600; cursor: pointer; }
+.stagebar .up-badge:hover { background: var(--hint); }
+.parallel-hint.up-hint { flex-direction: row; align-items: center; gap: 10px; }
 .topbar-tools { display: flex; align-items: center; gap: 4px; }
 .topbar-tools select { padding: 2px 4px; font-size: 12px; }
 

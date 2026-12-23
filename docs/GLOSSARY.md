@@ -49,6 +49,22 @@ A Scriptor bundle is a master with its pagination sidecar and the PDF it was mad
 in whole, at the intake or added there later, it keeps what page for page, tablet and
 parallel text need.
 
+### Corrections for the master
+
+| Code | English | Deutsch | Meaning |
+|---|---|---|---|
+| `upstream` | corrections from the source text | Korrekturen aus dem Ausgangstext | what was changed by hand in the source text and belongs in the master too, offered for it as a proposal |
+| `kept` | in the source text only | nur im Ausgangstext | such a change the person left out: not offered again until that place is changed once more; kept in `preparation/upstream.json` |
+
+Much of what wants correcting in the master is seen only in a later stage, and corrected
+there. The source text is the master made ready line for line; what stage 3 adds to it
+(protection marks, citations linked to their entries, translations beside passages in a
+third language) is taken out before the two are compared, so that only the hand changes
+remain. The master's number in the stage bar says how many wait, and closing stage 3 or 4
+mentions them. A master changed after the source text was made from it has *moved* only
+where it holds a change the source text lacks: what it took in from the source text is no
+news to it.
+
 ## Version
 
 | Code | English | Deutsch | Meaning |

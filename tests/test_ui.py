@@ -334,6 +334,54 @@ def test_preparation_stage(server, client, env, engine, monkeypatch):
 
 
 @pytest.mark.parametrize("engine", ENGINES)
+def test_corrections_in_the_source_text_are_carried_into_the_master(server, client, env, engine):
+    pdf = make_pdf(env / "s.pdf")
+    pid = client.post("/api/projects", files={"file": ("Sample.pdf", pdf.read_bytes())},
+                      data={"meta": json.dumps({"source_lang": "en", "target_lang": "de"})}).json()["id"]
+    wait(client, client.post(f"/api/projects/{pid}/scriptor").json()["id"])
+    client.post(f"/api/projects/{pid}/stages/master/close", json={"next": "preparation"})
+    client.post(f"/api/projects/{pid}/preparation/prepare")
+    t = client.get(f"/api/projects/{pid}/text/preparation").json()
+    fixed = t["text"].replace("old temple", "ancient temple", 1).replace("its builders", "its builders (masons)", 1)
+    client.put(f"/api/projects/{pid}/text/preparation", json={"text": fixed, "sha": t["sha"]})
+
+    with pw_api.sync_playwright() as pw:
+        try:
+            browser = getattr(pw, engine).launch()
+        except Exception as e:
+            pytest.skip(f"{engine} not available: {e}")
+        page = browser.new_page(viewport={"width": 1400, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("localStorage.setItem('translatio.lang','en')")
+        page.goto(f"{server}/#/p/{pid}/preparation")
+        page.wait_for_selector(".cm-content")
+        # the master's number in the stage bar leads to the review
+        badge = page.locator(".stagebar .up-badge")
+        assert badge.inner_text() == "2"
+        badge.click()
+        page.wait_for_selector(".modal .hunk")
+        assert page.locator(".modal h2").inner_text() == "Corrections from the source text"
+        assert page.locator(".modal .hunk").count() == 2
+        assert page.get_by_role("button", name="Discard", exact=True).count() == 0
+        page.locator(".modal .hunk", has_text="masons").locator("input").uncheck()
+        page.get_by_role("button", name="Accept selected", exact=True).click()
+        page.wait_for_selector(".modal-back[hidden]", state="attached")
+        page.wait_for_function("() => document.querySelector('.cm-content').innerText.includes('ancient temple')")
+        assert "#/p/" in page.url and page.url.endswith("/master")
+        page.wait_for_selector(".stagebar .up-badge", state="detached")
+        assert page.locator(".up-hint").is_hidden()
+        assert "masons" not in page.locator(".cm-content").inner_text()
+        # the place left out stays out, also after a reload
+        page.reload()
+        page.wait_for_selector(".cm-content")
+        assert page.locator(".stagebar .up-badge").count() == 0
+        browser.close()
+        assert errors == []
+    assert client.get(f"/api/projects/{pid}").json()["upstream"] == 0
+
+
+@pytest.mark.parametrize("engine", ENGINES)
 def test_glossary_from_stage_three_to_the_settings(server, client, env, engine, monkeypatch):
     from translatio import models
     pdf = make_pdf(env / "s.pdf")

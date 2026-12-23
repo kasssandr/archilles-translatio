@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from translatio import __version__, anchors, archillator, assist, calibre, checks, correction, diffing, glossary, jobs, pages, pipeline, preparation, production, proposals, readers, settings, translate
+from translatio import __version__, anchors, archillator, assist, calibre, checks, correction, diffing, glossary, jobs, pages, pipeline, preparation, production, proposals, readers, settings, translate, upstream
 from translatio.project import STAGES, VERSIONED, Project, ProjectError
 
 WEB = Path(__file__).parent / "web"
@@ -272,7 +272,7 @@ def put_calibre(pid: str, body: CalibreChoice):
 def get_project(pid: str):
     p = _project(pid)
     return {**p.summary(), "jobs": [j.public() for j in jobs.for_project(pid)],
-            "proposals": proposals.open_ones(p)}
+            "proposals": proposals.open_ones(p), "upstream": upstream.count(p)}
 
 
 @app.patch("/api/projects/{pid}")
@@ -597,6 +597,13 @@ def apply_proposal(pid: str, prop: str, body: Accept):
 def discard_proposal(pid: str, prop: str):
     proposals.discard(_project(pid), prop)
     return {"ok": True}
+
+
+@app.post("/api/projects/{pid}/upstream")
+def propose_upstream(pid: str):
+    """The source text's corrections, offered for the master as a proposal."""
+    prop = upstream.propose(_project(pid))
+    return {"proposal": prop["id"] if prop else None}
 
 
 # ----- help by an agent ------------------------------------------------------
