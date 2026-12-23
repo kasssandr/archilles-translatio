@@ -658,7 +658,7 @@ async function reviewView(p, stage, sub) {
   // the text the server holds (its hash is sha), and the text of a save under way with its hash
   let savedText = data.text, sendingText = null, sendingSha = null;
   const ed = createEditor(edWrap, {
-    doc: data.text,
+    doc: data.text, say: t,
     onChange: () => {
       dirty = true; status.textContent = t("unsaved"); clearTimeout(saveTimer); saveTimer = setTimeout(save, 1200);
       if (parallel || cmpOn) { clearTimeout(spanTimer); spanTimer = setTimeout(refreshSpans, 400); }
@@ -770,6 +770,14 @@ async function reviewView(p, stage, sub) {
   const typeBtn = h("button", { class: "type-btn", title: t("type_title"), "aria-label": t("type_title"),
     onclick: (e) => { e.stopPropagation(); typeBox.hidden = !typeBox.hidden; } }, "Aa");
   const typeWrap = h("span", { class: "type-wrap" }, typeBtn, typeBox);
+  // the notes below the paragraphs that refer to them, their definitions dimmed
+  const notesBtn = h("button", { class: "notes-btn", title: t("notes_inline_title"), "aria-pressed": "false",
+    onclick: () => setNotesInline(!notesBtn.classList.contains("on")) }, t("notes_inline"));
+  function setNotesInline(on) {
+    notesBtn.classList.toggle("on", on); notesBtn.setAttribute("aria-pressed", String(on));
+    ed.setNotesInline(on); keep("notesInline", on);
+  }
+  if (pref("notesInline", false)) setNotesInline(true);
   typeBox.addEventListener("click", (e) => e.stopPropagation());
   const closeType = () => { typeBox.hidden = true; };
   document.addEventListener("click", closeType);
@@ -1302,7 +1310,7 @@ async function reviewView(p, stage, sub) {
     h("button", { class: "bookmark-btn", onclick: () => addBookmark(), title: keysFor(t("bookmark_key")), "aria-label": t("bookmark_add") }, "⚑"),
     stage === "master" && !noPages ? h("button", { onclick: correctionDialog }, t("correction")) : null,
     h("button", { onclick: holdVersion, title: t("hold_version") }, t("hold_version")),
-    typeWrap,
+    typeWrap, notesBtn,
     stage === "translation" ? cmpBtn : null,
     h("span", { class: "spacer" }), status,
     h("button", { class: "primary", onclick: closeThisStage }, t("close_short")),

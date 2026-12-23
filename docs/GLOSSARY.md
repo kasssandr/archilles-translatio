@@ -103,6 +103,18 @@ bar of every stage, shown in the list of projects and by `translatio note`, `sho
 It is not one of the notes in the text (`notes.json`), which are anchored to a place and belong
 to a stage.
 
+## Footnotes at the paragraph
+
+| Code | English | Deutsch | Meaning |
+|---|---|---|---|
+| `notesInline` | footnotes at the paragraph | Noten am Absatz | a way of showing a stage's text in the editor: each footnote below the paragraph that refers to it, read-only, its definition at the end dimmed meanwhile |
+
+A footnote is defined at the text's end, far from its reference, as Pandoc wants it; whether
+it belongs to its sentence is read with both together. Over a reference its note shows, and
+Ctrl+click goes from a reference to its note and from a note's number back to its first
+reference. The interface says *Footnotes*, *Noten*: in English *notes* are the person's
+notes on the text (`notes.json`), in German *Anmerkungen*.
+
 ## Help by an agent
 
 | Code | English | Deutsch | Meaning |

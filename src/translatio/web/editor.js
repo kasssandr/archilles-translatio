@@ -25,6 +25,7 @@ const M = {
 };
 const L = {
   front: Decoration.line({ class: "t-front" }), def: Decoration.line({ class: "t-def" }),
+  defDim: Decoration.line({ class: "t-def t-dim" }),
   gap: Decoration.line({ class: "t-gap" }),
   par: Decoration.line({ class: "t-par" }),
   h: [1, 2, 3, 4, 5, 6].map((n) => Decoration.line({ class: `t-h t-h${Math.min(n, 3)}` })),
@@ -75,6 +76,7 @@ function firstAfterHead(doc, n, fEnd) {
 function buildSyntax(view) {
   const ranges = [];
   const doc = view.state.doc, fEnd = frontEnd(doc);
+  const def = view.state.field(notesField, false)?.on ? L.defDim : L.def;
   for (const { from, to } of view.visibleRanges) {
     for (let pos = from; pos <= to;) {
       const line = doc.lineAt(pos), text = line.text, base = line.from;
@@ -89,8 +91,8 @@ function buildSyntax(view) {
       const hm = /^(#{1,6}) /.exec(text);
       if (hm) { ranges.push([base, base, L.h[hm[1].length - 1]]); ranges.push([base, base + hm[1].length, M.syntax]); }
       const dm = /^\[\^(\d+)\]:/.exec(text);
-      if (dm) { ranges.push([base, base, L.def]); ranges.push([base, base + dm[0].length, M.defnum]); }
-      else if (note) ranges.push([base, base, L.def]);
+      if (dm) { ranges.push([base, base, def]); ranges.push([base, base + dm[0].length, M.defnum]); }
+      else if (note) ranges.push([base, base, def]);
       // the backslash that breaks the line (verse, a note's next paragraph): shown, but dimmed
       if (text.endsWith("\\") && !text.endsWith("\\\\")) ranges.push([line.to - 1, line.to, M.syntax]);
       for (const [rx, deco] of [[RX.page, M.page], [RX.region, M.region], [RX.ref, M.ref], [RX.dnt, M.dnt]]) {
@@ -121,8 +123,182 @@ function buildSyntax(view) {
 
 const syntaxPlugin = ViewPlugin.fromClass(class {
   constructor(view) { this.decorations = buildSyntax(view); }
-  update(u) { if (u.docChanged || u.viewportChanged) this.decorations = buildSyntax(u.view); }
+  update(u) {
+    if (u.docChanged || u.viewportChanged || u.startState.field(notesField).on !== u.state.field(notesField).on)
+      this.decorations = buildSyntax(u.view);
+  }
 }, { decorations: (v) => v.decorations });
+
+// ----- the notes at their references -------------------------------------------
+//
+// A note is defined far from where it is referred to: at the text's end, as
+// Pandoc wants it. Whether a note belongs to its sentence, and says what it
+// should there, is read with both together. Over a reference its note shows;
+// Ctrl+click goes from the reference to the note and from the note's number
+// back; and the notes can stand below each paragraph that refers to them,
+// read-only, while their definitions at the end are dimmed.
+
+const DEF_START = /^\[\^(\d+)\]:[ \t]*/;
+const indexes = new WeakMap();
+
+// The notes' definitions (number -> where, and its paragraphs of lines) and the
+// blocks of text that refer to notes (where they end, which notes), in one pass.
+function noteIndex(doc) {
+  let idx = indexes.get(doc);
+  if (idx) return idx;
+  const defs = new Map(), blocks = [], fEnd = frontEnd(doc);
+  let cur = null, blank = false, block = null;
+  const endBlock = () => { if (block && block.refs.length) blocks.push(block); block = null; };
+  for (let n = fEnd + 1; n <= doc.lines; n++) {
+    const line = doc.line(n), tx = line.text;
+    const m = DEF_START.exec(tx);
+    if (m) {
+      endBlock();
+      cur = { n: m[1], from: line.from, to: line.to, paras: [[tx.slice(m[0].length)]] };
+      if (!defs.has(m[1])) defs.set(m[1], cur);
+      blank = false;
+      continue;
+    }
+    if (!tx.trim()) { blank = true; endBlock(); continue; }
+    if (cur && (!blank || INDENTED.test(tx))) {          // the note goes on
+      if (blank) cur.paras.push([tx.trim()]); else cur.paras[cur.paras.length - 1].push(tx.trim());
+      cur.to = line.to; blank = false;
+      continue;
+    }
+    cur = null; blank = false;
+    if (!block) block = { refs: [], end: line.to };
+    RX.ref.lastIndex = 0;
+    for (let r; (r = RX.ref.exec(tx));) { const k = r[0].slice(2, -1); if (!block.refs.includes(k)) block.refs.push(k); }
+    block.end = line.to;
+  }
+  endBlock();
+  idx = { defs, blocks };
+  indexes.set(doc, idx);
+  return idx;
+}
+
+// A note's text for reading: its lines broken where a backslash breaks them.
+const noteText = (d) => d.paras.map((ls) => ls.map((l) => l.replace(/\\$/, "")).join("\n")).join("\n\n");
+
+function noteLine(n, d, say) {
+  const row = document.createElement("div");
+  row.className = d ? "t-fn" : "t-fn t-fn-missing";
+  row.dataset.note = n;
+  const num = document.createElement("span"); num.className = "t-fn-num"; num.textContent = n;
+  const body = document.createElement("span"); body.className = "t-fn-text";
+  body.textContent = d ? noteText(d) : say("note_missing");
+  row.append(num, body);
+  return row;
+}
+
+class NotesWidget extends WidgetType {
+  constructor(items, say) { super(); this.items = items; this.say = say; this.key = JSON.stringify(items); }
+  eq(o) { return o.key === this.key; }
+  toDOM() {
+    const box = document.createElement("div");
+    box.className = "t-fn-block";
+    box.title = this.say("note_jump");
+    for (const [n, d] of this.items) box.append(noteLine(n, d, this.say));
+    return box;
+  }
+  ignoreEvent() { return false; }
+}
+
+const notesMode = StateEffect.define(), notesRefresh = StateEffect.define();
+
+function noteWidgets(doc, say) {
+  const { defs, blocks } = noteIndex(doc);
+  return Decoration.set(blocks.map((b) => Decoration.widget({
+    widget: new NotesWidget(b.refs.map((k) => { const d = defs.get(k); return [k, d ? { paras: d.paras } : null]; }), say),
+    block: true, side: 1,
+  }).range(b.end)));
+}
+
+// Block widgets may come only from a state field. Typing moves them along;
+// a moment after, they are made anew from the text.
+const notesSay = StateEffect.define();
+const notesField = StateField.define({
+  create: () => ({ on: false, say: (k, p = {}) => k.replace(/\{(\w+)\}/g, (_, x) => p[x] ?? ""), deco: Decoration.none }),
+  update(val, tr) {
+    let { on, say } = val, rebuild = false;
+    for (const e of tr.effects) {
+      if (e.is(notesMode)) { on = e.value; rebuild = true; }
+      if (e.is(notesSay)) say = e.value;
+      if (e.is(notesRefresh)) rebuild = true;
+    }
+    if (!on) return val.on || say !== val.say ? { on, say, deco: Decoration.none } : val;
+    if (rebuild) return { on, say, deco: noteWidgets(tr.state.doc, say) };
+    if (tr.docChanged) return { on, say, deco: val.deco.map(tr.changes) };
+    return say !== val.say ? { ...val, say } : val;
+  },
+  provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
+});
+
+const notesFollow = ViewPlugin.fromClass(class {
+  constructor(view) { this.view = view; this.timer = null; }
+  update(u) {
+    if (!u.docChanged || !u.state.field(notesField).on) return;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.view.dispatch({ effects: notesRefresh.of(null) }), 400);
+  }
+  destroy() { clearTimeout(this.timer); }
+});
+
+// The reference under pos: [from, to, number], or null.
+function refAt(doc, pos) {
+  const line = doc.lineAt(pos);
+  RX.ref.lastIndex = 0;
+  for (let m; (m = RX.ref.exec(line.text));) {
+    const s = line.from + m.index, e = s + m[0].length;
+    if (pos >= s && pos <= e) return [s, e, m[0].slice(2, -1)];
+  }
+  return null;
+}
+
+const refTips = hoverTooltip((view, pos) => {
+  const ref = refAt(view.state.doc, pos);
+  if (!ref) return null;
+  const say = view.state.field(notesField).say, d = noteIndex(view.state.doc).defs.get(ref[2]);
+  return {
+    pos: ref[0], end: ref[1], above: true,
+    create() {
+      const dom = document.createElement("div");
+      dom.className = "t-tip t-fn-tip";
+      const k = document.createElement("span"); k.className = "k"; k.textContent = say("note_tip", { n: ref[2] });
+      const body = document.createElement("div"); body.className = d ? "t-fn-text" : "t-fn-text t-fn-missing";
+      body.textContent = d ? noteText(d) : say("note_missing");
+      dom.append(k, body);
+      return { dom };
+    },
+  };
+}, { hideOnChange: true });
+
+function goNote(view, from, to) {
+  view.dispatch({ selection: { anchor: from }, effects: [EditorView.scrollIntoView(from, { y: "center" }),
+    flashEffect.of([from, Math.max(to, from + 1)])] });
+  view.focus();
+  setTimeout(() => view.dispatch({ effects: flashEffect.of(null) }), 1300);
+}
+
+// From a reference to its note; from a note's number to its first reference.
+function jumpNote(view, pos) {
+  const doc = view.state.doc, line = doc.lineAt(pos), m = DEF_START.exec(line.text);
+  if (m && pos <= line.from + m[0].length) {
+    const re = new RegExp(`\\[\\^${m[1]}\\]`, "g"), text = doc.toString();
+    for (let r; (r = re.exec(text));) {
+      const l = doc.lineAt(r.index);
+      if (r.index === l.from && text[r.index + r[0].length] === ":") continue;   // a definition
+      goNote(view, r.index, r.index + r[0].length);
+      return true;
+    }
+    return false;
+  }
+  const ref = refAt(doc, pos);
+  const d = ref && noteIndex(doc).defs.get(ref[2]);
+  if (!d) return false;
+  goNote(view, d.from, d.to);
+  return true;
+}
 
 // ----- findings and notes ----------------------------------------------------
 
@@ -253,7 +429,7 @@ const markupKeys = [
 
 // ----- the editor ------------------------------------------------------------
 
-export function createEditor(parent, { doc = "", onChange, onBubble, onScroll, onNote, onSelect, onBookmark } = {}) {
+export function createEditor(parent, { doc = "", onChange, onBubble, onScroll, onNote, onSelect, onBookmark, say } = {}) {
   const spell = new Compartment();   // the browser's spelling check, off unless asked for
   const view = new EditorView({
     parent,
@@ -267,22 +443,35 @@ export function createEditor(parent, { doc = "", onChange, onBubble, onScroll, o
           { key: "Mod-Alt-b", run: () => { if (onBookmark) onBookmark(); return !!onBookmark; }, preventDefault: true },
           ...defaultKeymap, ...historyKeymap, ...searchKeymap]),
         EditorView.lineWrapping, EditorView.perLineTextDirection.of(true),
-        syntaxPlugin, itemsField, flashField, tips,
+        notesField, notesFollow, syntaxPlugin, itemsField, flashField, tips, refTips,
         spell.of(EditorView.contentAttributes.of({ spellcheck: "false" })),
         EditorView.updateListener.of((u) => {
           if (u.docChanged && onChange) onChange(u);
           if (u.selectionSet && onSelect) onSelect(u);
         }),
         EditorView.domEventHandlers({
-          mousedown(ev) {
+          mousedown(ev, v) {
             const b = ev.target.closest && ev.target.closest(".bubble");
             if (b && onBubble) { onBubble(b.dataset.item); ev.preventDefault(); return true; }
+            // a note below its paragraph: to its definition
+            const fn = ev.target.closest && ev.target.closest(".t-fn[data-note]");
+            if (fn && ev.button === 0) {
+              const d = noteIndex(v.state.doc).defs.get(fn.dataset.note);
+              if (d) goNote(v, d.from, d.to);
+              ev.preventDefault();
+              return true;
+            }
+            if ((ev.ctrlKey || ev.metaKey) && ev.button === 0) {
+              const pos = v.posAtCoords({ x: ev.clientX, y: ev.clientY });
+              if (pos != null && jumpNote(v, pos)) { ev.preventDefault(); return true; }
+            }
             return false;
           },
         }),
       ],
     }),
   });
+  if (say) view.dispatch({ effects: notesSay.of(say) });
   parent.cmEditorView = view;   // for tests and the browser console
   if (onScroll) view.scrollDOM.addEventListener("scroll", () => onScroll(view), { passive: true });
   return {
@@ -295,6 +484,8 @@ export function createEditor(parent, { doc = "", onChange, onBubble, onScroll, o
       view.dispatch({ changes: { from, to, insert: text }, userEvent: "input" });
     },
     setItems(items) { view.dispatch({ effects: setItems.of(items) }); },
+    // the notes below the paragraphs that refer to them
+    setNotesInline(on) { view.dispatch({ effects: notesMode.of(!!on) }); },
     setSpell(on, lang) {
       view.dispatch({ effects: spell.reconfigure(EditorView.contentAttributes.of(on
         ? { spellcheck: "true", lang: lang || "", autocorrect: "off", autocapitalize: "off" } : { spellcheck: "false" })) });
