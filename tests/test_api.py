@@ -182,6 +182,7 @@ def test_preparation_stage_passages_names_and_briefing(client, env, monkeypatch)
     assert "<dnt>templum Domini</dnt> <dnt>[Übers.: Tempel des Herrn]</dnt>" in tpl
     brief = client.get(f"/api/projects/{pid}/preparation/briefing").json()["text"]
     assert "Johanan / R. Johanan -> Jochanan" in brief and "Target language: German" in brief
+    assert "[Übers.: …]" in brief and "never put that label in front of it" in brief
 
     # Latin off: the passage stays protected, the translation goes; repeatable
     plan["third"]["langs"] = {"la": False}
@@ -189,6 +190,9 @@ def test_preparation_stage_passages_names_and_briefing(client, env, monkeypatch)
     client.post(f"/api/projects/{pid}/preparation/apply")
     tpl = client.get(f"/api/projects/{pid}/text/preparation").json()["text"]
     assert "<dnt>templum Domini</dnt>" in tpl and "Tempel des Herrn" not in tpl
+    # no translation beside a passage: the briefing names none, nor its label
+    brief = client.get(f"/api/projects/{pid}/preparation/briefing").json()["text"]
+    assert "6. A passage in a third language is protected with <dnt>. Keep it" in brief and "Übers." not in brief
     # an exception for this passage brings it back
     plan["passages"][0]["override"] = True
     client.put(f"/api/projects/{pid}/preparation/plan", json=plan)

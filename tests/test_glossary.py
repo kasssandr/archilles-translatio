@@ -152,7 +152,7 @@ def test_terms_get_their_own_rule_in_the_briefing(client, env):
     plan["names"] = [{"id": "t1", "variants": ["covenant"], "form": "Bund", "kind": "term", "keep": True, "edited": True}]
     client.put(f"/api/projects/{pid}/preparation/plan", json=plan)
     brief = client.get(f"/api/projects/{pid}/preparation/briefing").json()["text"]
-    assert "7. Render these technical terms" in brief and "covenant -> Bund" in brief
+    assert "6. Render these technical terms" in brief and "covenant -> Bund" in brief
     assert "names in the form" not in brief
 
 

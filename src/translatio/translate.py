@@ -289,6 +289,10 @@ def _short(s: str, limit: int = 40) -> str:
     return s if len(s) <= limit else s[:limit - 1].rstrip() + "…"
 
 
+# The label of a translation stage 3 set beside a passage in a third language.
+ADDED = re.compile(r"\[(" + "|".join(re.escape(x) for x in sorted({*preparation.LABELS.values(), "Transl."})) + r"):")
+
+
 def issues(source: str, out: str) -> list[dict]:
     """Where the translation does not carry what the source carries. The
     source is the paragraph of the source text, with its <dnt> tags; the
@@ -306,6 +310,11 @@ def issues(source: str, out: str) -> list[dict]:
         found.append({"code": "tr_dnt", "params": {"passages": " · ".join(_short(x) for x in gone)}})
     if (a := len(HARD_BREAK.findall(source.rstrip()))) != (b := len(HARD_BREAK.findall(out.rstrip()))):
         found.append({"code": "tr_breaks", "params": {"source": str(a), "now": str(b)}})
+    # A label the source paragraph lacks marks as an addition of the editor
+    # what is most likely the author's own translation: an edition moves it
+    # into the notes, or leaves it out.
+    if len(labels := ADDED.findall(out)) > len(ADDED.findall(source)):
+        found.append({"code": "tr_added", "params": {"label": labels[0]}})
     return found
 
 
