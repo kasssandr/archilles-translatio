@@ -96,6 +96,24 @@ def split(text: str) -> tuple[str, list[str]]:
     return front, [p for p in re.split(r"\n{2,}", body.strip("\n")) if p.strip()]
 
 
+_PAR = re.compile(r"(?:[^\n]|\n(?!\n))+")
+
+
+def par_spans(text: str) -> list[tuple[int, int]]:
+    """Where the body's paragraphs stand in ``text``, as ``split`` gives them."""
+    m = FRONT.match(text)
+    start, out = (m.end() if m else 0), []
+    for p in _PAR.finditer(text, start):
+        a, b = p.start(), p.end()
+        while a < b and text[a] == "\n":
+            a += 1
+        while b > a and text[b - 1] == "\n":
+            b -= 1
+        if text[a:b].strip():
+            out.append((a, b))
+    return out
+
+
 def _todo(par: str) -> bool:
     return not MARKER_ONLY.match(par)
 
@@ -594,6 +612,44 @@ def paragraphs(project: Project) -> dict:
             "paragraphs": [{"src": x["src"], "plain": plain(x["src"]), "status": x["status"],
                             "marks_only": not _todo(x["src"]), "original": bool(x.get("region"))}
                            for x in run_["segments"]]}
+
+
+def correct_source(project: Project, i: int, text: str) -> dict:
+    """Paragraph ``i`` of the source text corrected beside its translation.
+    It goes into the source text, held as a version of its own, and into the
+    run, so that a correction asks for no new translation; from the source
+    text it is offered for the master (``upstream``). A blank line would make
+    two paragraphs of one: a change of the structure, made in stage 3."""
+    from translatio import upstream
+
+    text = text.replace("\r\n", "\n").strip("\n").rstrip()
+    if not text.strip():
+        raise ProjectError("a paragraph cannot be emptied here")
+    if re.search(r"\n[ \t]*\n", text):
+        raise ProjectError("a blank line would make two paragraphs of one; split it in stage 3")
+    with project.lock:
+        run_, seg = _segment(project, i)
+        old = seg["src"]
+        if text == old:
+            return {"src": old, "plain": plain(old), "version": None, "upstream": upstream.count(project)}
+        in_step = run_["preparation_sha"] == sha(_source_text(project)[0])
+        work = project.working_text(preparation.STAGE)
+        spans = par_spans(work)
+        hits = [k for k, (a, b) in enumerate(spans) if work[a:b] == old]
+        if not hits:
+            raise ProjectError("the source text no longer has this paragraph as it was translated; correct it in stage 3")
+        a, b = spans[min(hits, key=lambda k: abs(k - i))]
+        project.save_working(preparation.STAGE, work[:a] + text + work[b:])
+        n = project.commit_working(preparation.STAGE, label=f"paragraph {i + 1} corrected beside the translation")
+        now_text, taken = _source_text(project)
+        seg["src"] = text
+        if seg.get("out") is not None and seg["status"] == "done":
+            seg["issues"] = issues(text, seg["out"])
+        if in_step and text in split(now_text)[1]:
+            run_["preparation"], run_["preparation_sha"] = taken, sha(now_text)
+        _save_run(project, run_)
+        project.log("source_corrected", n=i + 1, version=n)
+    return {"src": text, "plain": plain(text), "version": n, "upstream": upstream.count(project)}
 
 
 def _segment(project: Project, i: int) -> tuple[dict, dict]:

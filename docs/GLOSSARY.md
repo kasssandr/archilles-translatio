@@ -49,6 +49,22 @@ A Scriptor bundle is a master with its pagination sidecar and the PDF it was mad
 in whole, at the intake or added there later, it keeps what page for page, tablet and
 parallel text need.
 
+### Corrections for the master
+
+| Code | English | Deutsch | Meaning |
+|---|---|---|---|
+| `upstream` | corrections from the source text | Korrekturen aus dem Ausgangstext | what was changed by hand in the source text and belongs in the master too, offered for it as a proposal |
+| `kept` | in the source text only | nur im Ausgangstext | such a change the person left out: not offered again until that place is changed once more; kept in `preparation/upstream.json` |
+
+Much of what wants correcting in the master is seen only in a later stage, and corrected
+there. The source text is the master made ready line for line; what stage 3 adds to it
+(protection marks, citations linked to their entries, translations beside passages in a
+third language) is taken out before the two are compared, so that only the hand changes
+remain. The master's number in the stage bar says how many wait, and closing stage 3 or 4
+mentions them. A master changed after the source text was made from it has *moved* only
+where it holds a change the source text lacks: what it took in from the source text is no
+news to it.
+
 ## Version
 
 | Code | English | Deutsch | Meaning |
@@ -147,7 +163,18 @@ A parallel-text page that needs more room than the original's has two forms (Scr
 
 The view of stage 4 that sets the source text beside the translation, paragraph by
 paragraph, is the *parallel view*, *Synopse*; where it must be told apart from the setting,
-the second is the *parallel text (PDF)*, *Synopse (PDF)*.
+the second is the *parallel text (PDF)*, *Synopse (PDF)*. A paragraph of the source text
+can be corrected there, where its slip is seen (`correct_source`): the correction goes into
+the source text, the run takes it without asking for a new translation, and it is offered
+for the master like any other correction from the source text.
+
+Where the translation joins paragraphs into the lines of one, or splits one into several,
+by line breaks (a backslash at a line's end: verses, a note of several paragraphs), the two
+no longer pair. The *structure from the translation*, *Struktur aus der Übersetzung*
+(`structure`), finds such places by the number of lines between the marks both texts share,
+and takes them into the source text and the run on the person's word; from there they are
+offered for the master. A paragraph of prose split or joined without a line break cannot be
+told so: its place is named, to be aligned by hand.
 
 A held version of stage 4 shown in a third column beside the working copy, for reading
 and for taking over a paragraph, is the *comparison version*, *Vergleichsfassung*

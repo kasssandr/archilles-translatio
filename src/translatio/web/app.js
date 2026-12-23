@@ -82,8 +82,12 @@ function setTop(project, stage) {
   noteBtn.onclick = () => workNoteDialog(project, stage);
   for (const s of STAGES) {
     const st = shownStatus(project, s);
+    const up = s === "master" && project.upstream > 0;
     bar.append(h("a", { href: `#/p/${project.id}/${s}`, class: `${st} ${s === stage ? "current" : ""}`,
-      title: t("status_" + st) }, h("span", { class: "dot" }), t("stage_" + s)));
+      title: t("status_" + st) }, h("span", { class: "dot" }), t("stage_" + s),
+      up ? h("span", { class: "up-badge", title: t("up_badge", { n: project.upstream }),
+        onclick: (e) => { e.preventDefault(); e.stopPropagation(); location.hash = `#/p/${project.id}/master/upstream`; } },
+        String(project.upstream)) : null));
   }
 }
 
@@ -124,7 +128,7 @@ async function route() {
   main.innerHTML = "";
   try {
     if (parts[0] === "settings") return await settingsView();
-    if (parts[0] === "p" && parts[1]) return await projectView(decodeURIComponent(parts[1]), parts[2]);
+    if (parts[0] === "p" && parts[1]) return await projectView(decodeURIComponent(parts[1]), parts[2], parts[3]);
     return await projectsView();
   } catch (e) { fail(e); }
 }
@@ -270,12 +274,12 @@ async function projectsView() {
 
 // ----- one project -----------------------------------------------------------
 
-async function projectView(id, stage) {
+async function projectView(id, stage, sub) {
   const p = await api.get(`/api/projects/${id}`);
   if (!stage) stage = STAGES.find((s) => p.stages[s].status === "open") || "intake";
   setTop(p, stage);
   if (stage === "intake") return intakeView(p);
-  if (stage === "master" || stage === "preparation" || stage === "translation") return reviewView(p, stage);
+  if (stage === "master" || stage === "preparation" || stage === "translation") return reviewView(p, stage, sub);
   return productionView(p);
 }
 
@@ -286,6 +290,8 @@ function closeStageDialog(p, stage, open = { errors: 0, questions: 0, notes: 0 }
   modal((close) => h("div", {},
     h("h2", {}, t("close_stage_title", { stage: t("stage_" + stage) })),
     (open.errors || open.questions || open.notes) ? h("p", {}, t("close_open_items", open), " ", h("span", { class: "muted" }, t("close_anyway"))) : null,
+    stage !== "master" && p.upstream > 0 ? h("p", {}, t("up_close", { n: p.upstream }), " ",
+      h("a", { href: `#/p/${p.id}/master/upstream`, onclick: () => close() }, t("up_review"))) : null,
     h("div", { class: "form" }, h("label", {}, t("next_stage")), sel),
     h("div", { class: "actions" },
       h("button", { class: "primary", onclick: async () => {
@@ -472,7 +478,7 @@ async function productionView(p) {
 
 // ----- stages 2 and 3: master and source text --------------------------------
 
-async function reviewView(p, stage) {
+async function reviewView(p, stage, sub) {
   const pid = p.id;
   const [data, info] = await Promise.all([api.get(`/api/projects/${pid}/text/${stage}`), api.get(`/api/projects/${pid}/pages`)]);
   if (data.external) toast(t("held", { n: data.external }) + ` (${t("v_external")})`);
@@ -498,7 +504,8 @@ async function reviewView(p, stage) {
   const showPdfBtn = h("button", { class: "show-pdf", title: t("pdf_show"), onclick: () => setPdf(true) }, "⟩ PDF");
   const showSideBtn = h("button", { class: "show-side", title: t("side_show"), onclick: () => setSide(true) }, t("side_short") + " ⟨");
   const headBtns = h("div", { class: "pane-head" }, showPdfBtn);
-  const middle = h("section", { class: "pane middle" }, headBtns, edWrap);
+  const upHint = h("div", { class: "parallel-hint up-hint", hidden: true });
+  const middle = h("section", { class: "pane middle" }, headBtns, upHint, edWrap);
   const tabsBar = h("div", { class: "tabs" });
   const sideBody = h("div", { class: "side-body" });
   const side = h("section", { class: "pane side" }, tabsBar, sideBody);
@@ -948,11 +955,13 @@ async function reviewView(p, stage) {
       parallel = ps;
       parallelEls = parallel.paragraphs.map((x, i) => {
         const acts = x.marks_only ? null : h("span", { class: "parallel-acts" },
+          h("button", { class: "icon edit", title: t("parallel_edit"), "aria-label": t("parallel_edit"), onclick: (e) => { e.stopPropagation(); editSource(i); } }, "✎"),
           h("button", { class: "icon", title: t("parallel_copy"), "aria-label": t("parallel_copy"), onclick: (e) => { e.stopPropagation(); copyPar(i); } }, "⧉"),
           h("button", { class: "icon", title: t("parallel_paste"), "aria-label": t("parallel_paste"), onclick: (e) => { e.stopPropagation(); pasteDialog(i); } }, "⇲"),
           h("button", { class: "icon", title: t("parallel_redo"), "aria-label": t("parallel_redo"), onclick: (e) => { e.stopPropagation(); redoDialog(i); } }, "↻"));
         const el = h("div", { class: `parallel-par ${x.marks_only ? "marks-only" : ""} ${x.status === "failed" ? "failed" : ""}`, "data-i": i,
-          onclick: () => { const sp = spans[i]; if (sp && parAligned) ed.reveal(sp.from, sp.to); } },
+          onclick: () => { const sp = spans[i]; if (sp && parAligned && !parallelEls[i].classList.contains("editing")) ed.reveal(sp.from, sp.to); },
+          ondblclick: (e) => { if (!x.marks_only && !e.target.closest("textarea, button")) editSource(i); } },
           h("div", { class: "parallel-text", html: mdHtml(x.src) }), acts);
         parallelBox.append(el);
         return el;
@@ -980,7 +989,8 @@ async function reviewView(p, stage) {
     wanted.forEach((i, k) => { if (k < own.length) spans[i] = own[k]; });
     parallelBox.classList.toggle("locked", !parAligned);
     parallelHint.querySelector(".count")?.remove();
-    if (!parAligned) parallelHint.prepend(h("div", { class: "count" }, t("parallel_count", parCount)));
+    if (!parAligned) parallelHint.prepend(h("div", { class: "count" }, t("parallel_count", parCount), " ",
+      h("button", { class: "small", onclick: structDialog }, t("struct_check"))));
     parallelHint.hidden = !parallelHint.childNodes.length;
     parallelLayout = [];
     parallelEls.forEach((el, i) => { if (spans[i]) parallelLayout.push({ offset: spans[i].from, el, page: pageLabelAt(text, spans[i].from) }); });
@@ -993,6 +1003,78 @@ async function reviewView(p, stage) {
     refreshSpans();
     ed.reveal(sp.from, sp.from + text.trim().length);
     toast(t("parallel_applied", { n: i + 1 }));
+  }
+  // Verses, a note of several paragraphs: joined or split in the translation by
+  // line breaks, and the same taken into the source text, so that the two pair
+  // again and the master is offered the change.
+  async function structDialog() {
+    let r;
+    try { await flush(); r = await api.get(`/api/projects/${pid}/translation/structure`); } catch (e) { return fail(e); }
+    if (!r.changes.length && !r.unclear.length) return toast(t("struct_none"));
+    const checks = new Map();
+    const side = (title, texts) => h("div", {}, h("div", { class: "small muted" }, title),
+      ...texts.map((x) => h("div", { class: "parallel-src small" }, x)));
+    modal((close) => {
+      const list = h("div", { class: "hunks" });
+      for (const c of r.changes) {
+        const cb = h("input", { type: "checkbox", checked: true });
+        checks.set(c.id, cb);
+        list.append(h("label", { class: "hunk" }, cb, h("div", {},
+          h("div", { class: "where" }, t(c.kind === "join" ? "struct_join" : "struct_split", { at: c.at, n: c.kind === "join" ? c.src.length : c.tr.length })),
+          h("div", { class: "struct-cmp" }, side(t("parallel_source"), c.src), side(t("stage_translation"), c.tr)))));
+      }
+      const go = (n) => { close(); const el = parallelEls[n - 1]; if (el) el.scrollIntoView({ block: "center" }); };
+      const settle = async (ids) => {
+        try {
+          const out = await api.post(`/api/projects/${pid}/translation/structure`, { sig: r.sig, accept: ids });
+          close();
+          if (out.version) { toast(t("struct_taken", { n: out.joined + out.split })); route(); }
+        } catch (e) { fail(e); }
+      };
+      return h("div", { class: "wide-modal" }, h("h2", {}, t("struct_title")),
+        h("p", { class: "muted small" }, t("struct_info", { source: r.source, translation: r.translation })),
+        r.changes.length ? list : null,
+        r.unclear.length ? h("div", { class: "struct-unclear small" }, h("span", {}, t("struct_unclear")),
+          ...r.unclear.map((n) => h("button", { class: "ghost small", onclick: () => go(n) }, String(n)))) : null,
+        h("div", { class: "actions" },
+          r.changes.length ? h("button", { class: "primary", onclick: () => settle([...checks].filter(([, c]) => c.checked).map(([id]) => id)) }, t("accept_selected")) : null,
+          h("button", { class: "ghost", onclick: close }, t("close"))));
+    });
+  }
+
+  // A slip of the source text, seen while translating, corrected where it is
+  // seen: into the source text, and from there offered for the master.
+  function editSource(i) {
+    const el = parallelEls[i];
+    if (el.classList.contains("editing")) return;
+    const body = el.querySelector(".parallel-text");
+    const ta = h("textarea", { class: "parallel-edit", spellcheck: "false" });
+    ta.value = parallel.paragraphs[i].src;
+    const fit = () => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + 2 + "px"; };
+    const done = () => { el.classList.remove("editing"); body.innerHTML = mdHtml(parallel.paragraphs[i].src); };
+    const save = async () => {
+      if (/\n[ \t]*\n/.test(ta.value.trim())) return toast(t("parallel_src_blank"), true);
+      try {
+        const r = await api.post(`/api/projects/${pid}/translation/paragraphs/${i}/source`, { text: ta.value });
+        parallel.paragraphs[i] = { ...parallel.paragraphs[i], src: r.src, plain: r.plain };
+        done();
+        if (r.version) toast(t("parallel_src_saved", { n: i + 1 }));
+        if (r.upstream !== p.upstream) { p.upstream = r.upstream; setTop(p, stage); }
+      } catch (e) { fail(e); }
+    };
+    ta.addEventListener("input", fit);
+    ta.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { e.preventDefault(); done(); }
+      else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
+    });
+    ta.addEventListener("click", (e) => e.stopPropagation());
+    el.classList.add("editing");
+    body.innerHTML = "";
+    body.append(ta, h("div", { class: "parallel-edit-row" },
+      h("button", { class: "primary small", onclick: (e) => { e.stopPropagation(); save(); } }, t("save")),
+      h("button", { class: "ghost small", onclick: (e) => { e.stopPropagation(); done(); } }, t("cancel")),
+      h("span", { class: "small muted" }, t("parallel_src_hint"))));
+    requestAnimationFrame(() => { fit(); ta.focus(); });
   }
   async function copyPar(i) {
     const txt = parallel.paragraphs[i].plain;
@@ -1313,6 +1395,7 @@ async function reviewView(p, stage) {
     // An agent's work behind a changed text: shown against the text it started
     // from, to be carried over by hand; nothing of it is applied.
     const held = pr.stale && isAgent(pr.author);
+    const up = pr.kind === "upstream";
     const base = held && pr.base_text != null ? pr.base_text : ed.text();
     const checks = new Map();
     const copy = (s) => navigator.clipboard.writeText(s).then(() => toast(t("copied")), fail);
@@ -1334,13 +1417,15 @@ async function reviewView(p, stage) {
           await flush();
           const r = await api.post(`/api/projects/${pid}/proposals/${propId}/apply`, { accept: ids });
           close(); await reload();
-          toast(r.version ? t("applied", { n: r.accepted, of: r.of, v: r.version }) : t("nothing_to_hold"));
+          if (up) await upRefresh();
+          toast(r.version ? t("applied", { n: r.accepted, of: r.of, v: r.version })
+            : up ? t("up_kept", { n: r.of }) : t("nothing_to_hold"));
           if (pr.questions.length) showTab("notes");
           assistChanged();
         } catch (e) { fail(e); }
       };
       const byAgent = isAgent(pr.author), A = agentWords(pr.author);
-      const discard = h("button", { onclick: async () => { await api.post(`/api/projects/${pid}/proposals/${propId}/discard`).catch(fail); close(); assistChanged(); } }, t("discard"));
+      const discard = up ? null : h("button", { onclick: async () => { await api.post(`/api/projects/${pid}/proposals/${propId}/discard`).catch(fail); close(); assistChanged(); } }, t("discard"));
       if (held) return h("div", {},
         h("h2", {}, t("proposal_agent", A)),
         h("p", { class: "muted" }, t(pr.base_text != null ? "held_stale" : "held_stale_whole", A)),
@@ -1349,8 +1434,9 @@ async function reviewView(p, stage) {
           h("button", { onclick: () => copy(pr.text) }, t("copy_agent_text", A)),
           discard, h("button", { class: "ghost", onclick: close }, t("close"))));
       return h("div", {},
-        h("h2", {}, t(byAgent ? "proposal_agent" : "proposal_title", A)),
+        h("h2", {}, up ? t("up_title") : t(byAgent ? "proposal_agent" : "proposal_title", A)),
         pr.stale ? h("p", { class: "muted" }, t(byAgent ? "stale_any" : "stale"))
+          : up ? h("p", { class: "muted" }, t("up_info", { n: pr.hunks.length }))
           : h("p", { class: "muted" }, byAgent ? t(pr.hunks.length === 1 ? "proposal_agent_info_1" : "proposal_agent_info", { n: pr.hunks.length }) : t("proposal_info", { n: pr.hunks.length, pages: pr.pages.length, failed })),
         pr.failures.length ? h("ul", { class: "small muted" }, pr.failures.map((f) => h("li", {}, `${t("page_short", { page: f.page })}: ${f.reason}`))) : null,
         h("div", { class: "actions" }, h("button", { class: "ghost", onclick: () => checks.forEach((c) => (c.checked = true)) }, t("select_all")),
@@ -1362,6 +1448,27 @@ async function reviewView(p, stage) {
           discard,
           h("button", { class: "ghost", onclick: close }, t("close"))));
     });
+  }
+
+  // Corrections made in the source text that belong in the master too:
+  // offered here, the ones left out kept in the source text only.
+  function upShow(n) {
+    upHint.innerHTML = "";
+    upHint.hidden = !(stage === "master" && n > 0);
+    if (!upHint.hidden) upHint.append(h("span", {}, t("up_hint", { n })),
+      h("button", { onclick: upReview }, t("up_review")));
+  }
+  async function upRefresh() {
+    const pp = await api.get(`/api/projects/${pid}`);
+    p.upstream = pp.upstream; setTop(p, stage); upShow(pp.upstream);
+  }
+  async function upReview() {
+    try {
+      await flush();
+      const r = await api.post(`/api/projects/${pid}/upstream`);
+      if (r.proposal) return proposalView(r.proposal);
+      toast(t("up_none")); await upRefresh();
+    } catch (e) { fail(e); }
   }
 
   async function compareView(n) {
@@ -1820,6 +1927,11 @@ async function reviewView(p, stage) {
   }
   renderTab();
   if (p.stages[stage].status === "todo") api.post(`/api/projects/${pid}/stages/${stage}/open`).catch(() => {});
+  upShow(p.upstream || 0);
+  if (stage === "master" && sub === "upstream") {
+    history.replaceState(null, "", `#/p/${pid}/master`);
+    upReview();
+  }
 
   // Claude's help reaches the editor: its text saved first, the selection
   // sent along, the text reloaded after a turn, a proposal shown here

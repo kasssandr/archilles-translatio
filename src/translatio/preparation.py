@@ -138,16 +138,25 @@ def prepare(project: Project) -> int:
 
 def master_moved(project: Project) -> bool:
     """The master was closed again with another text after the source text was
-    made from it, or changed after its close. A later version with the same
-    text, a restored one or one that repeats it, moves nothing."""
+    made from it, or changed after its close, and holds something the source
+    text does not. A later version with the same text, a restored one or one
+    that repeats it, moves nothing; nor do corrections taken into the master
+    from the source text itself."""
+    from translatio import upstream
+
     vs = project.versions(STAGE)
     made_from = next((v.get("master") for v in vs if v.get("master")), None)
     closed = project.stage("master").get("closed_version")
     if not (made_from and closed):
         return False
     if project.amended("master"):
-        return True
-    return closed != made_from and project.version_sha("master", closed) != project.version_sha("master", made_from)
+        now_text = project.working_text("master")
+    elif closed != made_from and project.version_sha("master", closed) != project.version_sha("master", made_from):
+        now_text = project.read_version("master", closed)
+    else:
+        return False
+    return upstream.master_has_news(project.read_version("master", made_from), now_text,
+                                    project.working_text(STAGE))
 
 
 # ----- the model's search -----------------------------------------------------

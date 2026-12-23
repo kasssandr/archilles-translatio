@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from translatio import __version__, anchors, archillator, assist, calibre, checks, correction, diffing, glossary, jobs, pages, pipeline, preparation, production, proposals, readers, settings, translate
+from translatio import __version__, anchors, archillator, assist, calibre, checks, correction, diffing, glossary, jobs, pages, pipeline, preparation, production, proposals, readers, settings, structure, translate, upstream
 from translatio.project import STAGES, VERSIONED, Project, ProjectError
 
 WEB = Path(__file__).parent / "web"
@@ -272,7 +272,7 @@ def put_calibre(pid: str, body: CalibreChoice):
 def get_project(pid: str):
     p = _project(pid)
     return {**p.summary(), "jobs": [j.public() for j in jobs.for_project(pid)],
-            "proposals": proposals.open_ones(p)}
+            "proposals": proposals.open_ones(p), "upstream": upstream.count(p)}
 
 
 @app.patch("/api/projects/{pid}")
@@ -599,6 +599,13 @@ def discard_proposal(pid: str, prop: str):
     return {"ok": True}
 
 
+@app.post("/api/projects/{pid}/upstream")
+def propose_upstream(pid: str):
+    """The source text's corrections, offered for the master as a proposal."""
+    prop = upstream.propose(_project(pid))
+    return {"proposal": prop["id"] if prop else None}
+
+
 # ----- help by an agent ------------------------------------------------------
 
 def _assist_job(pid: str):
@@ -900,6 +907,37 @@ def translation_paste(pid: str, i: int, body: Paste):
         return translate.paste(_project(pid), i, body.text)
     except ProjectError as e:
         raise HTTPException(400, str(e))
+
+
+@app.post("/api/projects/{pid}/translation/paragraphs/{i}/source")
+def translation_source(pid: str, i: int, body: Paste):
+    """A paragraph of the source text corrected beside its translation."""
+    try:
+        return translate.correct_source(_project(pid), i, body.text)
+    except ProjectError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/projects/{pid}/translation/structure")
+def translation_structure(pid: str):
+    """What the translation joined or split by its line breaks."""
+    try:
+        return structure.found(_project(pid))
+    except ProjectError as e:
+        raise HTTPException(409, str(e))
+
+
+class Structure(BaseModel):
+    sig: str
+    accept: list[int] | None = None          # None: all of them
+
+
+@app.post("/api/projects/{pid}/translation/structure")
+def translation_structure_apply(pid: str, body: Structure):
+    try:
+        return structure.apply(_project(pid), body.sig, body.accept)
+    except ProjectError as e:
+        raise HTTPException(409, str(e))
 
 
 class Imported(BaseModel):

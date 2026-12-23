@@ -87,6 +87,10 @@ def apply(project: Project, pid: str, accept: list[int] | None) -> dict:
         if accept is None:
             accept = [hk["id"] for hk in hunks]
         new = diffing.apply(base, hunks, set(accept))
+        if prop.get("kind") == "upstream":
+            # what the person left out belongs to the source text only
+            from translatio import upstream
+            upstream.keep(project, base, [hk for hk in hunks if hk["id"] not in set(accept)])
         n = None
         if accept:
             extra = {k: prop[k] for k in ("model", "provider", "tokens_in", "tokens_out", "pages", "session")

@@ -5,6 +5,7 @@ Skipped where Playwright or its browsers are not installed; CI installs them.
 
 import json
 import os
+import re
 import socket
 import threading
 import time
@@ -334,6 +335,54 @@ def test_preparation_stage(server, client, env, engine, monkeypatch):
 
 
 @pytest.mark.parametrize("engine", ENGINES)
+def test_corrections_in_the_source_text_are_carried_into_the_master(server, client, env, engine):
+    pdf = make_pdf(env / "s.pdf")
+    pid = client.post("/api/projects", files={"file": ("Sample.pdf", pdf.read_bytes())},
+                      data={"meta": json.dumps({"source_lang": "en", "target_lang": "de"})}).json()["id"]
+    wait(client, client.post(f"/api/projects/{pid}/scriptor").json()["id"])
+    client.post(f"/api/projects/{pid}/stages/master/close", json={"next": "preparation"})
+    client.post(f"/api/projects/{pid}/preparation/prepare")
+    t = client.get(f"/api/projects/{pid}/text/preparation").json()
+    fixed = t["text"].replace("old temple", "ancient temple", 1).replace("its builders", "its builders (masons)", 1)
+    client.put(f"/api/projects/{pid}/text/preparation", json={"text": fixed, "sha": t["sha"]})
+
+    with pw_api.sync_playwright() as pw:
+        try:
+            browser = getattr(pw, engine).launch()
+        except Exception as e:
+            pytest.skip(f"{engine} not available: {e}")
+        page = browser.new_page(viewport={"width": 1400, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("localStorage.setItem('translatio.lang','en')")
+        page.goto(f"{server}/#/p/{pid}/preparation")
+        page.wait_for_selector(".cm-content")
+        # the master's number in the stage bar leads to the review
+        badge = page.locator(".stagebar .up-badge")
+        assert badge.inner_text() == "2"
+        badge.click()
+        page.wait_for_selector(".modal .hunk")
+        assert page.locator(".modal h2").inner_text() == "Corrections from the source text"
+        assert page.locator(".modal .hunk").count() == 2
+        assert page.get_by_role("button", name="Discard", exact=True).count() == 0
+        page.locator(".modal .hunk", has_text="masons").locator("input").uncheck()
+        page.get_by_role("button", name="Accept selected", exact=True).click()
+        page.wait_for_selector(".modal-back[hidden]", state="attached")
+        page.wait_for_function("() => document.querySelector('.cm-content').innerText.includes('ancient temple')")
+        assert "#/p/" in page.url and page.url.endswith("/master")
+        page.wait_for_selector(".stagebar .up-badge", state="detached")
+        assert page.locator(".up-hint").is_hidden()
+        assert "masons" not in page.locator(".cm-content").inner_text()
+        # the place left out stays out, also after a reload
+        page.reload()
+        page.wait_for_selector(".cm-content")
+        assert page.locator(".stagebar .up-badge").count() == 0
+        browser.close()
+        assert errors == []
+    assert client.get(f"/api/projects/{pid}").json()["upstream"] == 0
+
+
+@pytest.mark.parametrize("engine", ENGINES)
 def test_glossary_from_stage_three_to_the_settings(server, client, env, engine, monkeypatch):
     from translatio import models
     pdf = make_pdf(env / "s.pdf")
@@ -500,6 +549,89 @@ def test_parallel_view_paste_and_translate_anew(server, client, env, engine, mon
         assert errors == []
     text = client.get(f"/api/projects/{pid}/text/translation").json()["text"]
     assert "am Hafen.[^1] Seine Erbauer" in text and "versammelte sich in der Basilika.[^2]" in text
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_slip_of_the_source_text_is_corrected_in_the_parallel_view(server, client, env, engine, monkeypatch):
+    from test_api import _translated
+    pid = _translated(client, env, monkeypatch)
+    before = client.get(f"/api/projects/{pid}/text/translation").json()["text"]
+    with pw_api.sync_playwright() as pw:
+        try:
+            browser = getattr(pw, engine).launch()
+        except Exception as e:
+            pytest.skip(f"{engine} not available: {e}")
+        page = browser.new_page(viewport={"width": 1400, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("localStorage.setItem('translatio.lang','en')")
+        page.goto(f"{server}/#/p/{pid}/translation")
+        page.wait_for_selector(".parallel .parallel-par")
+        sen = page.locator(".parallel-par", has_text="The senate met")
+
+        # Esc leaves it as it was
+        sen.locator(".parallel-text").dblclick()
+        page.locator(".parallel-edit").press("Escape")
+        assert page.locator(".parallel-edit").count() == 0 and "The senate met" in sen.inner_text()
+
+        # the pencil, then Ctrl+Enter: into the source text, the translation untouched
+        sen.hover()
+        sen.get_by_role("button", name=re.compile("^Correct the source text here")).click()
+        box = page.locator(".parallel-edit")
+        assert box.input_value() == "The senate met in the basilica.[^2]"
+        box.fill("The Senate met in the new basilica.[^2]")
+        box.press("Control+Enter")
+        page.wait_for_selector(".parallel-edit", state="detached")
+        assert "The Senate met in the new basilica." in sen.inner_text()
+        page.locator(".toast", has_text="Paragraph").wait_for()
+        now = client.get(f"/api/projects/{pid}").json()["upstream"]
+        page.wait_for_function(f"() => document.querySelector('.stagebar .up-badge')?.textContent === '{now}'")
+        assert page.locator(".parallel-hint", has_text="changed").count() == 0
+
+        # a blank line would make two paragraphs: refused before it is sent
+        sen.locator(".parallel-text").dblclick()
+        page.locator(".parallel-edit").fill("The Senate met.\n\nIn the basilica.[^2]")
+        page.get_by_role("button", name="Save", exact=True).click()
+        page.locator(".toast", has_text="stage 3").wait_for()
+        assert page.locator(".parallel-edit").count() == 1
+        browser.close()
+        assert errors == []
+    assert client.get(f"/api/projects/{pid}/text/translation").json()["text"] == before
+    assert "The Senate met in the new basilica.[^2]" in client.get(f"/api/projects/{pid}/text/preparation").json()["text"]
+    prop = client.post(f"/api/projects/{pid}/upstream").json()["proposal"]
+    assert any("new basilica" in hk["new"] for hk in client.get(f"/api/projects/{pid}/proposals/{prop}").json()["hunks"])
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_verses_joined_in_the_translation_are_taken_into_the_source_text(server, client, env, engine, monkeypatch):
+    from test_api import _verses_translated
+    pid = _verses_translated(client, env, monkeypatch)
+    with pw_api.sync_playwright() as pw:
+        try:
+            browser = getattr(pw, engine).launch()
+        except Exception as e:
+            pytest.skip(f"{engine} not available: {e}")
+        page = browser.new_page(viewport={"width": 1400, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("localStorage.setItem('translatio.lang','en')")
+        page.goto(f"{server}/#/p/{pid}/translation")
+        page.wait_for_selector(".parallel .parallel-par")
+        assert page.locator(".parallel.locked").count() == 1
+        page.locator(".parallel-hint .count").get_by_role("button", name="Check the structure").click()
+        page.wait_for_selector(".modal .hunk")
+        assert page.locator(".modal h2").inner_text() == "Structure from the translation"
+        assert page.locator(".modal .hunk").count() == 2
+        assert "2 paragraphs joined into one" in page.locator(".modal .hunk").first.inner_text()
+        page.get_by_role("button", name="Accept selected", exact=True).click()
+        page.locator(".toast", has_text="2 places taken into the source text").wait_for()
+        # the view anew: the paragraphs pair again
+        page.wait_for_selector(".parallel:not(.locked) .parallel-par")
+        assert page.locator(".parallel-hint .count").count() == 0
+        assert page.locator(".parallel-par:not(.marks-only)").count() == 5
+        assert "Troiae qui primus ab oris" in page.locator(".parallel-par", has_text="Arma virumque").inner_text()
+        browser.close()
+        assert errors == []
 
 
 @pytest.mark.parametrize("engine", ENGINES)
