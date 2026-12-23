@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from translatio import __version__, anchors, archillator, assist, calibre, checks, correction, diffing, glossary, jobs, pages, pipeline, preparation, production, proposals, readers, settings, translate, upstream
+from translatio import __version__, anchors, archillator, assist, calibre, checks, correction, diffing, glossary, jobs, pages, pipeline, preparation, production, proposals, readers, settings, structure, translate, upstream
 from translatio.project import STAGES, VERSIONED, Project, ProjectError
 
 WEB = Path(__file__).parent / "web"
@@ -916,6 +916,28 @@ def translation_source(pid: str, i: int, body: Paste):
         return translate.correct_source(_project(pid), i, body.text)
     except ProjectError as e:
         raise HTTPException(400, str(e))
+
+
+@app.get("/api/projects/{pid}/translation/structure")
+def translation_structure(pid: str):
+    """What the translation joined or split by its line breaks."""
+    try:
+        return structure.found(_project(pid))
+    except ProjectError as e:
+        raise HTTPException(409, str(e))
+
+
+class Structure(BaseModel):
+    sig: str
+    accept: list[int] | None = None          # None: all of them
+
+
+@app.post("/api/projects/{pid}/translation/structure")
+def translation_structure_apply(pid: str, body: Structure):
+    try:
+        return structure.apply(_project(pid), body.sig, body.accept)
+    except ProjectError as e:
+        raise HTTPException(409, str(e))
 
 
 class Imported(BaseModel):

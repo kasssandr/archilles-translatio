@@ -168,6 +168,14 @@ can be corrected there, where its slip is seen (`correct_source`): the correctio
 the source text, the run takes it without asking for a new translation, and it is offered
 for the master like any other correction from the source text.
 
+Where the translation joins paragraphs into the lines of one, or splits one into several,
+by line breaks (a backslash at a line's end: verses, a note of several paragraphs), the two
+no longer pair. The *structure from the translation*, *Struktur aus der Übersetzung*
+(`structure`), finds such places by the number of lines between the marks both texts share,
+and takes them into the source text and the run on the person's word; from there they are
+offered for the master. A paragraph of prose split or joined without a line break cannot be
+told so: its place is named, to be aligned by hand.
+
 A held version of stage 4 shown in a third column beside the working copy, for reading
 and for taking over a paragraph, is the *comparison version*, *Vergleichsfassung*
 (`compare`, `cmp*` in code and CSS). It is chosen from the stage's versions, one at a time.

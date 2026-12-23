@@ -403,6 +403,74 @@ def test_a_slip_of_the_source_text_is_corrected_beside_the_translation(client, e
     assert any("Senate" in hk["new"] for hk in client.get(f"/api/projects/{pid}/proposals/{prop}").json()["hunks"])
 
 
+def _verses_translated(client, env, monkeypatch):
+    """A source text with verses and a note of two paragraphs, translated; the
+    translation then joins both by line breaks."""
+    from translatio import models, translate
+    pid = _new_project(client, env)
+    wait(client, client.post(f"/api/projects/{pid}/scriptor").json()["id"])
+    client.post(f"/api/projects/{pid}/stages/master/close", json={"next": "preparation"})
+    client.post(f"/api/projects/{pid}/preparation/prepare")
+    t = client.get(f"/api/projects/{pid}/text/preparation").json()
+    front = t["text"][:t["text"].index("---\n", 4) + 4]
+    body = ("\n[p. 11]\n\n# The temple\n\nThe old temple stood by the harbour.[^1]\n\nArma virumque cano\n\n"
+            "Troiae qui primus ab oris\n\nThe senate met in the basilica.\n\n[^1]: On the harbour see Smith.\n\n"
+            "    And on its builders, Jones.\n")
+    client.put(f"/api/projects/{pid}/text/preparation", json={"text": front + body, "sha": t["sha"]})
+    client.post(f"/api/projects/{pid}/stages/preparation/close", json={"next": "translation"})
+
+    def fake(provider, conf, model, system, parts, **kw):
+        batch = translate.SPLIT.split(parts[-1]["text"])
+        return models.Reply("\n\n===PARAGRAPH_BREAK===\n\n".join("DE " + x for x in batch), 10, 10)
+
+    monkeypatch.setattr(models, "complete", fake)
+    wait(client, client.post(f"/api/projects/{pid}/translation/run").json()["id"])
+    t = client.get(f"/api/projects/{pid}/text/translation").json()
+    front = t["text"][:t["text"].index("---\n", 4) + 4]
+    joined = ("\n[p. 11]\n\n# Der Tempel\n\nDer alte Tempel stand am Hafen.[^1]\n\nWaffen sing ich\\\n"
+              "und den Mann von Troja\n\nDer Senat tagte in der Basilika.\n\n[^1]: Zum Hafen siehe Smith.\\\n"
+              "Und zu seinen Erbauern Jones.\n")
+    client.put(f"/api/projects/{pid}/text/translation", json={"text": front + joined, "sha": t["sha"]})
+    return pid
+
+
+def test_verses_and_a_note_joined_in_the_translation_are_joined_in_the_source_text(client, env, monkeypatch):
+    from translatio import translate
+    pid = _verses_translated(client, env, monkeypatch)
+    before = client.get(f"/api/projects/{pid}/text/translation").json()["text"]
+    view = client.get(f"/api/projects/{pid}/translation/paragraphs").json()["paragraphs"]
+    assert len([x for x in view if not x["marks_only"]]) == 7
+
+    got = client.get(f"/api/projects/{pid}/translation/structure").json()
+    assert (got["source"], got["translation"], got["unclear"]) == (7, 5, [])
+    assert [(c["kind"], c["at"], len(c["src"])) for c in got["changes"]] == [("join", 4, 2), ("join", 7, 2)]
+    assert got["changes"][0]["tr"] == ["Waffen sing ich\\\nund den Mann von Troja"]
+    # what changed meanwhile is not taken
+    assert client.post(f"/api/projects/{pid}/translation/structure", json={"sig": "old"}).status_code == 409
+
+    r = client.post(f"/api/projects/{pid}/translation/structure", json={"sig": got["sig"]}).json()
+    assert r["version"] and (r["joined"], r["split"]) == (2, 0)
+    src = client.get(f"/api/projects/{pid}/text/preparation").json()["text"]
+    assert "Arma virumque cano\\\nTroiae qui primus ab oris\n" in src
+    assert "[^1]: On the harbour see Smith.\\\nAnd on its builders, Jones.\n" in src
+    # the translation untouched; the two pair again, and nothing is to be translated anew
+    assert client.get(f"/api/projects/{pid}/text/translation").json()["text"] == before
+    view = client.get(f"/api/projects/{pid}/translation/paragraphs").json()
+    assert not view["outdated"] and len([x for x in view["paragraphs"] if not x["marks_only"]]) == 5
+    st = client.get(f"/api/projects/{pid}/translation/status").json()["run"]
+    assert not st["outdated"] and st["changed"] == 0
+    assert client.get(f"/api/projects/{pid}/translation/structure").json()["changes"] == []
+    assert not [f for f in translate.findings(_proj(env, pid), before) if f["code"] == "tr_count"]
+    # and the master is offered the joined lines
+    prop = client.post(f"/api/projects/{pid}/upstream").json()["proposal"]
+    assert any("cano\\\nTroiae" in hk["new"] for hk in client.get(f"/api/projects/{pid}/proposals/{prop}").json()["hunks"])
+
+
+def _proj(env, pid):
+    from translatio.project import Project
+    return Project(env / "projects" / pid)
+
+
 def test_one_paragraph_anew_with_a_remark_and_another_model(client, env, monkeypatch):
     from translatio import models, settings
     pid = _translated(client, env, monkeypatch)

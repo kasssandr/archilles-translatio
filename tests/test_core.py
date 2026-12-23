@@ -416,3 +416,21 @@ def test_a_thinking_model_is_asked_to_think_little_and_an_empty_answer_says_why(
     with pytest.raises(models.ModelError) as e:
         models.complete("gemini", {"api_key": "k"}, "empty", "S", [{"text": "x"}], thinking="low")
     assert "output limit" in str(e.value) and "16000 tokens" in str(e.value) and "thinking" in str(e.value)
+
+
+def test_joins_and_splits_by_line_breaks_are_told_and_prose_is_not():
+    from translatio import structure as st
+    a = ["Text one.[^1]", "Arma virumque cano", "Troiae qui primus", "ab oris", "[^1]: A note.",
+         "    Its second paragraph.", "End [p. 12] here."]
+    b = ["Text eins.[^1]", "Waffen sing ich\\\nund den Mann\\\nvon Troja", "[^1]: Eine Note.\\\nIhr zweiter Absatz.",
+         "Ende [p. 12] hier."]
+    assert st.compare(a, b) == ([("join", 1, 4, 1, 2), ("join", 4, 6, 2, 3)], [])
+    assert st._joined(a[4:6]) == "[^1]: A note.\\\nIts second paragraph."
+    assert st._joined(["Arma", "[p. 3]", "Troiae"]) == "Arma\\\n[p. 3] Troiae"
+    # the other way round: split, a note's further paragraph indented
+    assert st.compare(b, a) == ([("split", 1, 2, 1, 4), ("split", 2, 3, 4, 6)], [])
+    assert st._split(b[2], a[4:6]) == ["[^1]: Eine Note.", "    Ihr zweiter Absatz."]
+    # a paragraph of prose split without a line break is only told
+    assert st.compare(["One. Two.", "Three."], ["Eins.", "Zwei.", "Drei."]) == ([], [0])
+    # lines that agree in number but not in their marks are no join
+    assert st.compare(["A.[^1]", "B."], ["A.\\\nB.[^2]"])[0] == []

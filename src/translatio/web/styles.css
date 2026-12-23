@@ -333,6 +333,10 @@ pre.briefing { white-space: pre-wrap; font: 12px/1.5 var(--mono); background: va
                  min-height: 4em; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--text); }
 .parallel-edit-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
 .parallel-edit-row .muted { margin-left: auto; }
+.struct-cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 4px; }
+.struct-cmp .parallel-src { margin: 4px 0; max-height: 12em; }
+.struct-unclear { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 10px 0; }
+.struct-unclear button { padding: 1px 8px; }
 .s-ref { color: var(--accent); font-size: .72em; }
 .s-defnum { color: var(--accent); font-weight: 600; margin-right: 6px; }
 .s-page { font-size: 11px; color: var(--muted); background: var(--mark-bg); border-radius: 3px; padding: 0 4px; }

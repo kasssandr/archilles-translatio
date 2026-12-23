@@ -603,6 +603,38 @@ def test_a_slip_of_the_source_text_is_corrected_in_the_parallel_view(server, cli
 
 
 @pytest.mark.parametrize("engine", ENGINES)
+def test_verses_joined_in_the_translation_are_taken_into_the_source_text(server, client, env, engine, monkeypatch):
+    from test_api import _verses_translated
+    pid = _verses_translated(client, env, monkeypatch)
+    with pw_api.sync_playwright() as pw:
+        try:
+            browser = getattr(pw, engine).launch()
+        except Exception as e:
+            pytest.skip(f"{engine} not available: {e}")
+        page = browser.new_page(viewport={"width": 1400, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("localStorage.setItem('translatio.lang','en')")
+        page.goto(f"{server}/#/p/{pid}/translation")
+        page.wait_for_selector(".parallel .parallel-par")
+        assert page.locator(".parallel.locked").count() == 1
+        page.locator(".parallel-hint .count").get_by_role("button", name="Check the structure").click()
+        page.wait_for_selector(".modal .hunk")
+        assert page.locator(".modal h2").inner_text() == "Structure from the translation"
+        assert page.locator(".modal .hunk").count() == 2
+        assert "2 paragraphs joined into one" in page.locator(".modal .hunk").first.inner_text()
+        page.get_by_role("button", name="Accept selected", exact=True).click()
+        page.locator(".toast", has_text="2 places taken into the source text").wait_for()
+        # the view anew: the paragraphs pair again
+        page.wait_for_selector(".parallel:not(.locked) .parallel-par")
+        assert page.locator(".parallel-hint .count").count() == 0
+        assert page.locator(".parallel-par:not(.marks-only)").count() == 5
+        assert "Troiae qui primus ab oris" in page.locator(".parallel-par", has_text="Arma virumque").inner_text()
+        browser.close()
+        assert errors == []
+
+
+@pytest.mark.parametrize("engine", ENGINES)
 def test_a_comparison_version_beside_the_working_copy(server, client, env, engine, monkeypatch):
     from translatio import models, translate
     from test_api import _to_preparation

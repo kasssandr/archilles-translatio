@@ -989,7 +989,8 @@ async function reviewView(p, stage, sub) {
     wanted.forEach((i, k) => { if (k < own.length) spans[i] = own[k]; });
     parallelBox.classList.toggle("locked", !parAligned);
     parallelHint.querySelector(".count")?.remove();
-    if (!parAligned) parallelHint.prepend(h("div", { class: "count" }, t("parallel_count", parCount)));
+    if (!parAligned) parallelHint.prepend(h("div", { class: "count" }, t("parallel_count", parCount), " ",
+      h("button", { class: "small", onclick: structDialog }, t("struct_check"))));
     parallelHint.hidden = !parallelHint.childNodes.length;
     parallelLayout = [];
     parallelEls.forEach((el, i) => { if (spans[i]) parallelLayout.push({ offset: spans[i].from, el, page: pageLabelAt(text, spans[i].from) }); });
@@ -1003,6 +1004,44 @@ async function reviewView(p, stage, sub) {
     ed.reveal(sp.from, sp.from + text.trim().length);
     toast(t("parallel_applied", { n: i + 1 }));
   }
+  // Verses, a note of several paragraphs: joined or split in the translation by
+  // line breaks, and the same taken into the source text, so that the two pair
+  // again and the master is offered the change.
+  async function structDialog() {
+    let r;
+    try { await flush(); r = await api.get(`/api/projects/${pid}/translation/structure`); } catch (e) { return fail(e); }
+    if (!r.changes.length && !r.unclear.length) return toast(t("struct_none"));
+    const checks = new Map();
+    const side = (title, texts) => h("div", {}, h("div", { class: "small muted" }, title),
+      ...texts.map((x) => h("div", { class: "parallel-src small" }, x)));
+    modal((close) => {
+      const list = h("div", { class: "hunks" });
+      for (const c of r.changes) {
+        const cb = h("input", { type: "checkbox", checked: true });
+        checks.set(c.id, cb);
+        list.append(h("label", { class: "hunk" }, cb, h("div", {},
+          h("div", { class: "where" }, t(c.kind === "join" ? "struct_join" : "struct_split", { at: c.at, n: c.kind === "join" ? c.src.length : c.tr.length })),
+          h("div", { class: "struct-cmp" }, side(t("parallel_source"), c.src), side(t("stage_translation"), c.tr)))));
+      }
+      const go = (n) => { close(); const el = parallelEls[n - 1]; if (el) el.scrollIntoView({ block: "center" }); };
+      const settle = async (ids) => {
+        try {
+          const out = await api.post(`/api/projects/${pid}/translation/structure`, { sig: r.sig, accept: ids });
+          close();
+          if (out.version) { toast(t("struct_taken", { n: out.joined + out.split })); route(); }
+        } catch (e) { fail(e); }
+      };
+      return h("div", { class: "wide-modal" }, h("h2", {}, t("struct_title")),
+        h("p", { class: "muted small" }, t("struct_info", { source: r.source, translation: r.translation })),
+        r.changes.length ? list : null,
+        r.unclear.length ? h("div", { class: "struct-unclear small" }, h("span", {}, t("struct_unclear")),
+          ...r.unclear.map((n) => h("button", { class: "ghost small", onclick: () => go(n) }, String(n)))) : null,
+        h("div", { class: "actions" },
+          r.changes.length ? h("button", { class: "primary", onclick: () => settle([...checks].filter(([, c]) => c.checked).map(([id]) => id)) }, t("accept_selected")) : null,
+          h("button", { class: "ghost", onclick: close }, t("close"))));
+    });
+  }
+
   // A slip of the source text, seen while translating, corrected where it is
   // seen: into the source text, and from there offered for the master.
   function editSource(i) {
