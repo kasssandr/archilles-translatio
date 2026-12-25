@@ -825,6 +825,7 @@ async function reviewView(p, stage, sub) {
       if (e.status === 409) {
         const n = e.data && e.data.rescued;
         toast(n ? t("conflict_held", { n }) : t("conflict_reloaded"), true, 15000);
+        if (saving === p) saving = null;      // over: what is typed from here on is another save's
         await reload();
       } else { dirty = true; fail(e); }
     }).finally(() => { if (saving === p) { saving = null; sendingText = null; } });
@@ -852,13 +853,23 @@ async function reviewView(p, stage, sub) {
     saving = settled(text, before ? before.then(change, change) : change());
   }
   async function flush() { clearTimeout(saveTimer); await save(); if (saving) await saving; }
+  // Takes in what the server holds. What was typed and is not saved yet stays,
+  // and its save follows: the server's text replaces it only if it is another
+  // than the one typed into, and then the refused save holds it as a version.
   async function reload() {
-    const d = await api.get(`/api/projects/${pid}/text/${stage}`);
-    sha = d.sha; findings = d.findings; notes = d.notes; versions = d.versions; bookmarks = d.bookmarks || [];
+    let d, held;
+    do { held = sha; d = await api.get(`/api/projects/${pid}/text/${stage}`); } while (sha !== held);   // saved meanwhile: ask again
+    const ahead = (dirty || saving) && (d.sha === sha || (saving && d.text === sendingText));
+    if (dirty && !saving && !ahead) return save();
+    sha = d.sha; savedText = d.text;
+    findings = d.findings; notes = d.notes; versions = d.versions; bookmarks = d.bookmarks || [];
     cmpOptions();
-    if (d.text !== ed.text()) ed.setDoc(d.text);
-    dirty = false; status.textContent = t("all_saved");
-    ed.setItems(items()); renderTab(); refreshCounts(d.counts); loadLayout();
+    if (!ahead) {
+      if (d.text !== ed.text()) ed.setDoc(d.text);
+      dirty = false; status.textContent = t("all_saved");
+    }
+    if (d.text === ed.text()) ed.setItems(items());      // else the places are another text's; the save brings them
+    renderTab(); refreshCounts(d.counts); loadLayout();
     if (d.external) toast(t("held", { n: d.external }) + ` (${t("v_external")})`);
   }
   // A page mark set by hand -- a blank page, the flaps -- taken into the
@@ -1339,21 +1350,30 @@ async function reviewView(p, stage, sub) {
     let { from, to } = sel;
     if (to <= from) { const m = /\S+$/.exec(text.slice(Math.max(0, from - 40), from)); const n = /^\S+/.exec(text.slice(from)); from -= m ? m[0].length : 0; to += n ? n[0].length : 0; }
     const quote = text.slice(from, to);
-    const ta = h("textarea", { placeholder: t("note_text") });
+    noteDialog(quote, "", (value) => {
+      const cur = ed.text(); let s = from, e = to;
+      if (cur.slice(s, e) !== quote) { const i = cur.indexOf(quote); if (i >= 0) { s = i; e = i + quote.length; } }
+      return api.post(`/api/projects/${pid}/notes`, { stage, text: value, start: s, end: e });
+    });
+  }
+  // An earlier note taken up again: its words change, its place stays.
+  const editNote = (n) => noteDialog(n.anchor.quote || "", n.text, (value) => api.patch(`/api/projects/${pid}/notes/${n.id}`, { text: value }));
+
+  function noteDialog(quote, value, store) {
+    const ta = h("textarea", { placeholder: t("note_text") }, value);
     ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveBtn.click(); } });
     let saveBtn;
     modal((close) => h("div", {}, h("h2", {}, t("note_title")),
-      h("p", { class: "muted" }, t("note_on", { quote: quote.slice(0, 120) })), ta,
+      quote ? h("p", { class: "muted" }, t("note_on", { quote: quote.slice(0, 120) })) : null, ta,
       h("div", { class: "actions" }, saveBtn = h("button", { class: "primary", title: keysFor("Ctrl+Enter"), onclick: async () => {
         if (!ta.value.trim()) return;
         try {
           await flush();
-          const cur = ed.text(); let s = from, e = to;
-          if (cur.slice(s, e) !== quote) { const i = cur.indexOf(quote); if (i >= 0) { s = i; e = i + quote.length; } }
-          await api.post(`/api/projects/${pid}/notes`, { stage, text: ta.value.trim(), start: s, end: e });
-          close(); await reload(); showTab("notes");
+          const note = await store(ta.value.trim());
+          close(); await reload(); showTab("notes", note.id);
         } catch (err) { fail(err); }
       } }, t("save")), h("button", { onclick: close }, t("cancel")))));
+    ta.setSelectionRange(value.length, value.length);
     setTimeout(() => ta.focus(), 0);
   }
 
@@ -1897,8 +1917,10 @@ async function reviewView(p, stage, sub) {
           onclick: () => n.span && ed.reveal(n.span[0], n.span[1]) },
           h("div", { class: "where" }, n.span ? t("page_short", { page: pageLabelAt(text, n.span[0]) ?? t("line") }) : t("orphaned"),
             n.kind === "question" ? ` · ${t("question_from", { who: n.author || "" })}` : "", n.anchor.quote ? ` · „${n.anchor.quote.slice(0, 40)}“` : ""),
-          n.text, ans,
+          h("span", { class: "words" }, n.text), ans,
           h("div", { class: "row" },
+            // a question is another's: it is answered, not rewritten
+            n.kind === "note" ? h("button", { onclick: (e) => { e.stopPropagation(); editNote(n); } }, t("edit")) : null,
             h("button", { onclick: (e) => { e.stopPropagation(); api.patch(`/api/projects/${pid}/notes/${n.id}`, { status: n.status === "open" ? "done" : "open" }).then(reload).catch(fail); } }, n.status === "open" ? t("done") : t("reopen")),
             h("button", { class: "ghost", onclick: (e) => { e.stopPropagation(); askDelete(t("note_delete_q"), n.text, () => api.del(`/api/projects/${pid}/notes/${n.id}`).then(reload).catch(fail)); } }, t("delete")))));
       }

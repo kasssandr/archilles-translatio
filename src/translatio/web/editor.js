@@ -136,7 +136,8 @@ const syntaxPlugin = ViewPlugin.fromClass(class {
 // should there, is read with both together. Over a reference its note shows;
 // Ctrl+click goes from the reference to the note and from the note's number
 // back; and the notes can stand below each paragraph that refers to them,
-// read-only, while their definitions at the end are dimmed.
+// where a click opens them for editing, while their definitions at the end are
+// dimmed.
 
 const DEF_START = /^\[\^(\d+)\]:[ \t]*/;
 const indexes = new WeakMap();
@@ -154,7 +155,7 @@ function noteIndex(doc) {
     const m = DEF_START.exec(tx);
     if (m) {
       endBlock();
-      cur = { n: m[1], from: line.from, to: line.to, paras: [[tx.slice(m[0].length)]] };
+      cur = { n: m[1], from: line.from, body: line.from + m[0].length, to: line.to, paras: [[tx.slice(m[0].length)]] };
       if (!defs.has(m[1])) defs.set(m[1], cur);
       blank = false;
       continue;
@@ -180,13 +181,114 @@ function noteIndex(doc) {
 // A note's text for reading: its lines broken where a backslash breaks them.
 const noteText = (d) => d.paras.map((ls) => ls.map((l) => l.replace(/\\$/, "")).join("\n")).join("\n\n");
 
+// A note's text for editing: as in the master, without the indents of its
+// further paragraphs; and back again. A line that would leave the note, after a
+// blank line or by looking like a definition, is indented.
+const noteSource = (d) => d.paras.map((ls) => ls.join("\n")).join("\n\n");
+function toMaster(value) {
+  const lines = value.replace(/\r\n?/g, "\n").trimStart().replace(/[\s\\]+$/, "").split("\n");
+  return lines.map((l, i) => {
+    if (!l.trim()) return "";
+    return i && (!lines[i - 1].trim() || DEF_LINE.test(l.trimStart())) ? "    " + l.trimStart() : l;
+  }).join("\n");
+}
+
+// Where a character of the note as read stands in the note as edited, which
+// has a backslash more at the end of each broken line.
+function sourceOffset(d, offset) {
+  let read = 0, src = 0;
+  for (const line of noteSource(d).split("\n")) {
+    const shown = line.replace(/\\$/, "").length;
+    if (offset <= read + shown) return src + offset - read;
+    read += shown + 1; src += line.length + 1;
+  }
+  return Math.max(0, src - 1);
+}
+
+// The character of a note's text under the pointer, or null.
+function charAt(body, ev) {
+  const p = document.caretPositionFromPoint?.(ev.clientX, ev.clientY);
+  if (p) return body.contains(p.offsetNode) ? p.offset : null;
+  const r = document.caretRangeFromPoint?.(ev.clientX, ev.clientY);
+  return r && body.contains(r.startContainer) ? r.startOffset : null;
+}
+
+// Editing a note below its paragraph. Every change goes into the definition at
+// once, so that saving, undoing and leaving the page work as for the text.
+function editNote(view, row, ev) {
+  const n = row.dataset.note, body = row.querySelector(".t-fn-text");
+  const def = () => noteIndex(view.state.doc).defs.get(n);
+  const d = def();
+  if (!d || !body) return;
+  const caret = sourceOffset(d, charAt(body, ev) ?? noteText(d).length);
+  const ta = document.createElement("textarea");
+  ta.className = "t-fn-edit"; ta.rows = 1;
+  ta.setAttribute("aria-label", view.state.field(notesField).say("note_edit", { n }));
+  ta.value = noteSource(d);
+  let held = ta.value, writing = false, closed = false;   // held: the note's text in the master
+  const fit = () => { ta.style.height = "auto"; ta.style.height = `${ta.scrollHeight + 2}px`; view.requestMeasure(); };
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    const now = def();
+    body.textContent = now ? noteText(now) : view.state.field(notesField).say("note_missing");
+    ta.replaceWith(body);
+    view.requestMeasure();
+    view.plugin(notesFollow)?.soon();
+  };
+  ta.addEventListener("input", () => {
+    const now = def();
+    if (!now) { close(); return; }
+    const old = view.state.sliceDoc(now.body, now.to);
+    let text = toMaster(ta.value), a = 0, b = 0;
+    if (now.body === now.from + `[^${n}]:`.length) text = " " + text;
+    // only what differs is replaced: places anchored in the note stay
+    while (a < old.length && a < text.length && old[a] === text[a]) a++;
+    while (b < old.length - a && b < text.length - a && old[old.length - 1 - b] === text[text.length - 1 - b]) b++;
+    if (old !== text) {
+      writing = true;
+      try {
+        view.dispatch({ changes: { from: now.body + a, to: now.to - b, insert: text.slice(a, text.length - b) }, userEvent: "input.type" });
+      } finally { writing = false; }
+      const after = def();
+      if (after) held = noteSource(after);
+    }
+    fit();
+  });
+  ta.addEventListener("keydown", (e) => {
+    if (e.isComposing) return;
+    if (e.key === "Escape" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) {
+      e.preventDefault(); e.stopPropagation(); close(); view.focus();
+    } else if (e.key === "Enter") {
+      // a new line in a note is a backslash at the end of the line before
+      e.preventDefault();
+      document.execCommand("insertText", false, "\\\n");
+    }
+  });
+  // another window in front, the PDF say, does not close it
+  ta.addEventListener("blur", () => { if (document.activeElement !== ta) close(); });
+  // the note changed elsewhere meanwhile: that text shows here
+  ta.follow = () => {
+    if (writing) return;
+    const now = def(), text = now ? noteSource(now) : null;
+    if (text !== null && text !== held) { ta.value = held = text; fit(); }
+  };
+  ta.gone = close;
+  body.replaceWith(ta);
+  fit();
+  ta.focus({ preventScroll: true });
+  ta.setSelectionRange(caret, caret);
+}
+
 function noteLine(n, d, say) {
   const row = document.createElement("div");
   row.className = d ? "t-fn" : "t-fn t-fn-missing";
   row.dataset.note = n;
   const num = document.createElement("span"); num.className = "t-fn-num"; num.textContent = n;
+  num.title = say("note_jump");
   const body = document.createElement("span"); body.className = "t-fn-text";
   body.textContent = d ? noteText(d) : say("note_missing");
+  if (d) body.title = say("note_click");
   row.append(num, body);
   return row;
 }
@@ -197,11 +299,13 @@ class NotesWidget extends WidgetType {
   toDOM() {
     const box = document.createElement("div");
     box.className = "t-fn-block";
-    box.title = this.say("note_jump");
     for (const [n, d] of this.items) box.append(noteLine(n, d, this.say));
     return box;
   }
-  ignoreEvent() { return false; }
+  // what happens in an open note is not the editor's
+  ignoreEvent(ev) { return !!(ev.target.closest && ev.target.closest(".t-fn-edit")); }
+  // scrolled far away or switched off: the text is in the master already
+  destroy(dom) { const ta = dom.querySelector(".t-fn-edit"); if (ta) setTimeout(() => ta.gone(), 0); }
 }
 
 const notesMode = StateEffect.define(), notesRefresh = StateEffect.define();
@@ -215,7 +319,8 @@ function noteWidgets(doc, say) {
 }
 
 // Block widgets may come only from a state field. Typing moves them along;
-// a moment after, they are made anew from the text.
+// a moment after, they are made anew from the text, but not while one of them
+// is open for editing.
 const notesSay = StateEffect.define();
 const notesField = StateField.define({
   create: () => ({ on: false, say: (k, p = {}) => k.replace(/\{(\w+)\}/g, (_, x) => p[x] ?? ""), deco: Decoration.none }),
@@ -236,12 +341,18 @@ const notesField = StateField.define({
 
 const notesFollow = ViewPlugin.fromClass(class {
   constructor(view) { this.view = view; this.timer = null; }
+  open() { return this.view.dom.querySelector(".t-fn-edit"); }
   update(u) {
     if (!u.docChanged || !u.state.field(notesField).on) return;
-    clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.view.dispatch({ effects: notesRefresh.of(null) }), 400);
+    this.open()?.follow();
+    this.soon();
   }
-  destroy() { clearTimeout(this.timer); }
+  soon() {
+    clearTimeout(this.timer);
+    if (this.dead) return;
+    this.timer = setTimeout(() => { if (!this.open()) this.view.dispatch({ effects: notesRefresh.of(null) }); }, 400);
+  }
+  destroy() { this.dead = true; clearTimeout(this.timer); }
 });
 
 // The reference under pos: [from, to, number], or null.
@@ -453,12 +564,14 @@ export function createEditor(parent, { doc = "", onChange, onBubble, onScroll, o
           mousedown(ev, v) {
             const b = ev.target.closest && ev.target.closest(".bubble");
             if (b && onBubble) { onBubble(b.dataset.item); ev.preventDefault(); return true; }
-            // a note below its paragraph: to its definition
+            // a note below its paragraph: opened for editing; its number, or
+            // Ctrl+click, goes to its definition
             const fn = ev.target.closest && ev.target.closest(".t-fn[data-note]");
             if (fn && ev.button === 0) {
-              const d = noteIndex(v.state.doc).defs.get(fn.dataset.note);
-              if (d) goNote(v, d.from, d.to);
               ev.preventDefault();
+              const d = noteIndex(v.state.doc).defs.get(fn.dataset.note);
+              if (d && (ev.ctrlKey || ev.metaKey || ev.target.closest(".t-fn-num"))) goNote(v, d.from, d.to);
+              else if (d) editNote(v, fn, ev);
               return true;
             }
             if ((ev.ctrlKey || ev.metaKey) && ev.button === 0) {

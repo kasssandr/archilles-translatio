@@ -107,7 +107,7 @@ to a stage.
 
 | Code | English | Deutsch | Meaning |
 |---|---|---|---|
-| `notesInline` | footnotes at the paragraph | Noten am Absatz | a way of showing a stage's text in the editor: each footnote below the paragraph that refers to it, read-only, its definition at the end dimmed meanwhile |
+| `notesInline` | footnotes at the paragraph | Noten am Absatz | a way of showing a stage's text in the editor: each footnote below the paragraph that refers to it, edited there by a click, its definition at the end dimmed meanwhile |
 
 A footnote is defined at the text's end, far from its reference, as Pandoc wants it; whether
 it belongs to its sentence is read with both together. Over a reference its note shows, and

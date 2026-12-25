@@ -3,6 +3,7 @@
 Skipped where Playwright or its browsers are not installed; CI installs them.
 """
 
+import contextlib
 import json
 import os
 import re
@@ -80,6 +81,22 @@ def test_review_note_and_proposal(server, client, env, engine):
         page.get_by_role("button", name="Save", exact=True).click()
         page.wait_for_selector(".item.note")
         assert page.locator(".cm-content .n-note").count() >= 1
+
+        # the note taken up again: its text stands in the dialog, the cursor at its end
+        page.locator(".item.note").get_by_role("button", name="Edit", exact=True).click()
+        again = page.locator(".modal textarea")
+        assert again.input_value() == "Capitalise?"
+        page.wait_for_function("() => document.querySelector('.modal textarea').selectionStart === 11")
+        page.keyboard.type(" And elsewhere?")
+        page.keyboard.press("Escape")               # given up: nothing changes
+        assert "And elsewhere?" not in page.locator(".item.note").inner_text()
+        page.locator(".item.note").get_by_role("button", name="Edit", exact=True).click()
+        again.fill("Capitalise?\n\nSee the title page.")
+        again.press("ControlOrMeta+Enter")
+        page.wait_for_function("() => document.querySelector('.item.note')?.innerText.includes('See the title page.')")
+        kept = client.get(f"/api/projects/{pid}/text/master").json()
+        assert [(n["text"], n["status"], n["anchor"]["quote"]) for n in kept["notes"]] == [
+            ("Capitalise?\n\nSee the title page.", "open", "temple")]
 
         # page correction on all pages, accept the proposal
         page.get_by_role("button", name="Page correction", exact=True).click()
@@ -669,9 +686,41 @@ def test_a_note_is_read_at_its_reference(server, client, env, engine, monkeypatc
         blocks.first.wait_for()
         assert blocks.count() == 2 and "1DE On the harbour see Smith." in blocks.first.inner_text().replace("\n", "")
         assert page.locator(".cm-line.t-dim").count() >= 2
-        # a click on one goes to its definition
-        blocks.nth(1).locator(".t-fn").click()
+        # a click on its number goes to its definition
+        blocks.nth(1).locator(".t-fn-num").click()
         page.wait_for_function(f"() => ({head})() === {at('[^2]: DE The basilica')}")
+        # a click on its text edits it there; each change is in the definition at once
+        text = "() => document.querySelector('.editor-wrap').cmEditorView.state.doc.toString()"
+        before = page.evaluate(text)
+        blocks.first.locator(".t-fn-text").click()
+        edit = page.locator(".t-fn-edit")
+        edit.wait_for()
+        assert edit.input_value() == "DE On the harbour see Smith."
+        edit.press("ControlOrMeta+End")
+        page.keyboard.type(" And Jones.")
+        assert page.evaluate(text) == before.replace("see Smith.", "see Smith. And Jones.")
+        page.wait_for_timeout(600)          # the notes are not made anew under the hand
+        assert edit.evaluate("(e) => e === document.activeElement")
+        page.keyboard.press("Enter")        # a new line: a backslash before it
+        page.keyboard.type("[^2]: no definition")
+        assert "And Jones.\\\n    [^2]: no definition\n" in page.evaluate(text)
+        # changed elsewhere meanwhile: that text shows, and is not written over
+        page.evaluate("""() => {
+            const v = document.querySelector('.editor-wrap').cmEditorView, i = v.state.doc.toString().indexOf('see Smith');
+            v.dispatch({changes: {from: i, to: i + 9, insert: 'see Miller'}});
+        }""")
+        assert edit.input_value() == "DE On the harbour see Miller. And Jones.\\\n[^2]: no definition"
+        page.keyboard.press("Escape")
+        edit.wait_for(state="detached")
+        assert "see Miller. And Jones.\n[^2]: no definition" in blocks.first.locator(".t-fn-text").inner_text()
+        # a further paragraph is indented in the master
+        blocks.first.locator(".t-fn-text").click()
+        edit.fill("One.\n\nTwo.")
+        assert "[^1]: One.\n\n    Two.\n" in page.evaluate(text)
+        blocks.nth(1).locator(".t-fn-text").click()      # another note: the first closes
+        page.wait_for_function("() => document.querySelectorAll('.t-fn-edit').length === 1")
+        assert edit.input_value().startswith("DE The basilica")
+        page.keyboard.press("Escape")
         # they follow the text: a changed note, a reference without one
         page.evaluate("""() => {
             const v = document.querySelector('.editor-wrap').cmEditorView, d = v.state.doc.toString();
@@ -1250,6 +1299,113 @@ def test_hand_work_is_kept_when_leaving_and_asked_before_deleting(server, client
         assert "weathered temple" in client.get(f"/api/projects/{pid}/text/master").json()["text"]
         browser.close()
         assert errors == []
+
+
+@contextlib.contextmanager
+def _noted_master(server, client, env, engine):
+    """The master of a small project with one note, its notes shown: the page,
+    the project's path, and helpers to type and to read both texts."""
+    pdf = make_pdf(env / "s.pdf")
+    pid = client.post("/api/projects", files={"file": ("Sample.pdf", pdf.read_bytes())},
+                      data={"meta": "{}"}).json()["id"]
+    wait(client, client.post(f"/api/projects/{pid}/scriptor").json()["id"])
+    path = f"/api/projects/{pid}"
+    i = client.get(f"{path}/text/master").json()["text"].index("temple")
+    client.post(f"{path}/notes", json={"stage": "master", "text": "Keep me", "start": i, "end": i + 6})
+    with pw_api.sync_playwright() as pw:
+        try:
+            browser = getattr(pw, engine).launch()
+        except Exception as e:  # browser not installed here
+            pytest.skip(f"{engine} not available: {e}")
+        page = browser.new_page(viewport={"width": 1400, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("localStorage.setItem('translatio.lang','en')")
+        page.goto(f"{server}/#/p/{pid}/master")
+        page.wait_for_selector(".cm-content")
+        page.get_by_role("button", name=re.compile(r"^Notes\b")).click()      # the tab, not "Footnotes"
+        page.wait_for_selector(".item.note")
+        yield page, path
+        browser.close()
+        assert errors == []
+
+
+# typed before a word, then a click on "Done" in the same moment: the page does both
+TYPE = """([before, words, done]) => {
+    const v = document.querySelector('.editor-wrap').cmEditorView, i = v.state.doc.toString().indexOf(before);
+    v.dispatch({changes: {from: i, insert: words}});
+    if (done) [...document.querySelectorAll('.item.note button')].find((b) => b.textContent === 'Done').click();
+}"""
+SHOWN = "() => document.querySelector('.editor-wrap').cmEditorView.state.doc.toString()"
+
+
+def _saved_text(client, path, words):
+    """The text the server holds, once it has the words; else as it is after five seconds."""
+    for _ in range(50):
+        text = client.get(f"{path}/text/master").json()["text"]
+        if words in text:
+            break
+        time.sleep(0.1)
+    return text
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_what_was_just_typed_survives_a_click_on_a_note(server, client, env, engine):
+    with _noted_master(server, client, env, engine) as (page, path):
+        page.evaluate(TYPE, ["temple", "weathered ", True])
+        page.wait_for_selector(".item.note.closed")
+        assert "weathered temple" in page.evaluate(SHOWN)
+        assert "weathered temple" in _saved_text(client, path, "weathered temple")
+        assert client.get(f"{path}/text/master").json()["notes"][0]["status"] == "done"
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_save_during_a_slow_reload_is_not_undone(server, client, env, engine):
+    with _noted_master(server, client, env, engine) as (page, path):
+        # the text asked for arrives only after the save of what was typed since
+        page.evaluate("""() => {
+            const send = window.fetch; let slow = true;
+            window.fetch = async (url, opts) => {
+                const r = await send(url, opts);
+                if (slow && /\\/text\\/master$/.test(url) && (opts?.method || 'GET') === 'GET') {
+                    slow = false; await new Promise((ok) => setTimeout(ok, 2500)); window.late = true;
+                }
+                return r;
+            };
+        }""")
+        page.evaluate(TYPE, ["temple", "weathered ", True])
+        page.wait_for_function("() => window.late")
+        page.wait_for_selector(".item.note.closed")
+        assert "weathered temple" in page.evaluate(SHOWN)
+        assert "weathered temple" in _saved_text(client, path, "weathered temple")
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_an_edit_after_a_reload_lands_where_it_was_made(server, client, env, engine):
+    with _noted_master(server, client, env, engine) as (page, path):
+        # changed elsewhere, and taken in when the window comes to the front
+        cur = client.get(f"{path}/text/master").json()
+        new = cur["text"].replace("The first paragraph", "The very first and longest paragraph")
+        client.put(f"{path}/text/master", json={"text": new, "sha": cur["sha"]})
+        page.evaluate("() => window.dispatchEvent(new Event('focus'))")
+        page.wait_for_function(f"() => ({SHOWN})().includes('longest')")
+        # typed and left at once: only the change is sent
+        page.evaluate(TYPE, ["temple", "weathered ", False])
+        page.evaluate("() => window.dispatchEvent(new Event('pagehide'))")
+        assert _saved_text(client, path, "weathered") == new.replace("temple", "weathered temple", 1)
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_what_was_typed_into_a_text_changed_elsewhere_is_held(server, client, env, engine):
+    with _noted_master(server, client, env, engine) as (page, path):
+        cur = client.get(f"{path}/text/master").json()
+        client.put(f"{path}/text/master", json={"text": cur["text"].replace("temple", "pantheon", 1), "sha": cur["sha"]})
+        page.evaluate(TYPE, ["temple", "weathered ", True])
+        page.wait_for_function(f"() => ({SHOWN})().includes('pantheon')")
+        kept = client.get(f"{path}/text/master").json()["versions"][-1]
+        assert kept["label"] == "kept from a refused save"
+        held = client.get(f"{path}/text/master/versions/{kept['n']}")
+        assert held.status_code == 200 and "weathered temple" in held.text
 
 
 @pytest.mark.parametrize("engine", ENGINES)
