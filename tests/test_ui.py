@@ -669,9 +669,41 @@ def test_a_note_is_read_at_its_reference(server, client, env, engine, monkeypatc
         blocks.first.wait_for()
         assert blocks.count() == 2 and "1DE On the harbour see Smith." in blocks.first.inner_text().replace("\n", "")
         assert page.locator(".cm-line.t-dim").count() >= 2
-        # a click on one goes to its definition
-        blocks.nth(1).locator(".t-fn").click()
+        # a click on its number goes to its definition
+        blocks.nth(1).locator(".t-fn-num").click()
         page.wait_for_function(f"() => ({head})() === {at('[^2]: DE The basilica')}")
+        # a click on its text edits it there; each change is in the definition at once
+        text = "() => document.querySelector('.editor-wrap').cmEditorView.state.doc.toString()"
+        before = page.evaluate(text)
+        blocks.first.locator(".t-fn-text").click()
+        edit = page.locator(".t-fn-edit")
+        edit.wait_for()
+        assert edit.input_value() == "DE On the harbour see Smith."
+        edit.press("ControlOrMeta+End")
+        page.keyboard.type(" And Jones.")
+        assert page.evaluate(text) == before.replace("see Smith.", "see Smith. And Jones.")
+        page.wait_for_timeout(600)          # the notes are not made anew under the hand
+        assert edit.evaluate("(e) => e === document.activeElement")
+        page.keyboard.press("Enter")        # a new line: a backslash before it
+        page.keyboard.type("[^2]: no definition")
+        assert "And Jones.\\\n    [^2]: no definition\n" in page.evaluate(text)
+        # changed elsewhere meanwhile: that text shows, and is not written over
+        page.evaluate("""() => {
+            const v = document.querySelector('.editor-wrap').cmEditorView, i = v.state.doc.toString().indexOf('see Smith');
+            v.dispatch({changes: {from: i, to: i + 9, insert: 'see Miller'}});
+        }""")
+        assert edit.input_value() == "DE On the harbour see Miller. And Jones.\\\n[^2]: no definition"
+        page.keyboard.press("Escape")
+        edit.wait_for(state="detached")
+        assert "see Miller. And Jones.\n[^2]: no definition" in blocks.first.locator(".t-fn-text").inner_text()
+        # a further paragraph is indented in the master
+        blocks.first.locator(".t-fn-text").click()
+        edit.fill("One.\n\nTwo.")
+        assert "[^1]: One.\n\n    Two.\n" in page.evaluate(text)
+        blocks.nth(1).locator(".t-fn-text").click()      # another note: the first closes
+        page.wait_for_function("() => document.querySelectorAll('.t-fn-edit').length === 1")
+        assert edit.input_value().startswith("DE The basilica")
+        page.keyboard.press("Escape")
         # they follow the text: a changed note, a reference without one
         page.evaluate("""() => {
             const v = document.querySelector('.editor-wrap').cmEditorView, d = v.state.doc.toString();
