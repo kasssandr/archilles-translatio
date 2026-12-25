@@ -664,8 +664,19 @@ def test_a_note_is_read_at_its_reference(server, client, env, engine, monkeypatc
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.add_init_script("localStorage.setItem('translatio.lang','en')")
+        # the source text's paragraphs come late, as from a slow computer: the view
+        # stands whole once its text does, and does not move under the pointer
+        page.add_init_script("""(() => {
+            const send = window.fetch;
+            window.fetch = async (url, opts) => {
+                const r = await send(url, opts);
+                if (/translation\\/(paragraphs|status)$/.test(url)) await new Promise((ok) => setTimeout(ok, 250));
+                return r;
+            };
+        })()""")
         page.goto(f"{server}/#/p/{pid}/translation")
         page.wait_for_selector(".cm-content")
+        assert page.get_by_role("button", name="Footnotes", exact=True).count() == 1
         head = "() => document.querySelector('.editor-wrap').cmEditorView.state.selection.main.head"
         at = lambda s: page.evaluate(f"(s) => document.querySelector('.editor-wrap').cmEditorView.state.doc.toString().indexOf(s)", s)
 
