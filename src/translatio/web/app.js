@@ -1350,21 +1350,30 @@ async function reviewView(p, stage, sub) {
     let { from, to } = sel;
     if (to <= from) { const m = /\S+$/.exec(text.slice(Math.max(0, from - 40), from)); const n = /^\S+/.exec(text.slice(from)); from -= m ? m[0].length : 0; to += n ? n[0].length : 0; }
     const quote = text.slice(from, to);
-    const ta = h("textarea", { placeholder: t("note_text") });
+    noteDialog(quote, "", (value) => {
+      const cur = ed.text(); let s = from, e = to;
+      if (cur.slice(s, e) !== quote) { const i = cur.indexOf(quote); if (i >= 0) { s = i; e = i + quote.length; } }
+      return api.post(`/api/projects/${pid}/notes`, { stage, text: value, start: s, end: e });
+    });
+  }
+  // An earlier note taken up again: its words change, its place stays.
+  const editNote = (n) => noteDialog(n.anchor.quote || "", n.text, (value) => api.patch(`/api/projects/${pid}/notes/${n.id}`, { text: value }));
+
+  function noteDialog(quote, value, store) {
+    const ta = h("textarea", { placeholder: t("note_text") }, value);
     ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveBtn.click(); } });
     let saveBtn;
     modal((close) => h("div", {}, h("h2", {}, t("note_title")),
-      h("p", { class: "muted" }, t("note_on", { quote: quote.slice(0, 120) })), ta,
+      quote ? h("p", { class: "muted" }, t("note_on", { quote: quote.slice(0, 120) })) : null, ta,
       h("div", { class: "actions" }, saveBtn = h("button", { class: "primary", title: keysFor("Ctrl+Enter"), onclick: async () => {
         if (!ta.value.trim()) return;
         try {
           await flush();
-          const cur = ed.text(); let s = from, e = to;
-          if (cur.slice(s, e) !== quote) { const i = cur.indexOf(quote); if (i >= 0) { s = i; e = i + quote.length; } }
-          await api.post(`/api/projects/${pid}/notes`, { stage, text: ta.value.trim(), start: s, end: e });
-          close(); await reload(); showTab("notes");
+          const note = await store(ta.value.trim());
+          close(); await reload(); showTab("notes", note.id);
         } catch (err) { fail(err); }
       } }, t("save")), h("button", { onclick: close }, t("cancel")))));
+    ta.setSelectionRange(value.length, value.length);
     setTimeout(() => ta.focus(), 0);
   }
 
@@ -1908,8 +1917,10 @@ async function reviewView(p, stage, sub) {
           onclick: () => n.span && ed.reveal(n.span[0], n.span[1]) },
           h("div", { class: "where" }, n.span ? t("page_short", { page: pageLabelAt(text, n.span[0]) ?? t("line") }) : t("orphaned"),
             n.kind === "question" ? ` · ${t("question_from", { who: n.author || "" })}` : "", n.anchor.quote ? ` · „${n.anchor.quote.slice(0, 40)}“` : ""),
-          n.text, ans,
+          h("span", { class: "words" }, n.text), ans,
           h("div", { class: "row" },
+            // a question is another's: it is answered, not rewritten
+            n.kind === "note" ? h("button", { onclick: (e) => { e.stopPropagation(); editNote(n); } }, t("edit")) : null,
             h("button", { onclick: (e) => { e.stopPropagation(); api.patch(`/api/projects/${pid}/notes/${n.id}`, { status: n.status === "open" ? "done" : "open" }).then(reload).catch(fail); } }, n.status === "open" ? t("done") : t("reopen")),
             h("button", { class: "ghost", onclick: (e) => { e.stopPropagation(); askDelete(t("note_delete_q"), n.text, () => api.del(`/api/projects/${pid}/notes/${n.id}`).then(reload).catch(fail)); } }, t("delete")))));
       }

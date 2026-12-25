@@ -82,6 +82,22 @@ def test_review_note_and_proposal(server, client, env, engine):
         page.wait_for_selector(".item.note")
         assert page.locator(".cm-content .n-note").count() >= 1
 
+        # the note taken up again: its text stands in the dialog, the cursor at its end
+        page.locator(".item.note").get_by_role("button", name="Edit", exact=True).click()
+        again = page.locator(".modal textarea")
+        assert again.input_value() == "Capitalise?"
+        page.wait_for_function("() => document.querySelector('.modal textarea').selectionStart === 11")
+        page.keyboard.type(" And elsewhere?")
+        page.keyboard.press("Escape")               # given up: nothing changes
+        assert "And elsewhere?" not in page.locator(".item.note").inner_text()
+        page.locator(".item.note").get_by_role("button", name="Edit", exact=True).click()
+        again.fill("Capitalise?\n\nSee the title page.")
+        again.press("ControlOrMeta+Enter")
+        page.wait_for_function("() => document.querySelector('.item.note')?.innerText.includes('See the title page.')")
+        kept = client.get(f"/api/projects/{pid}/text/master").json()
+        assert [(n["text"], n["status"], n["anchor"]["quote"]) for n in kept["notes"]] == [
+            ("Capitalise?\n\nSee the title page.", "open", "temple")]
+
         # page correction on all pages, accept the proposal
         page.get_by_role("button", name="Page correction", exact=True).click()
         page.get_by_role("button", name="All pages", exact=True).click()
