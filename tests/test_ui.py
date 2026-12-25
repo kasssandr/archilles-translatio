@@ -3,6 +3,7 @@
 Skipped where Playwright or its browsers are not installed; CI installs them.
 """
 
+import contextlib
 import json
 import os
 import re
@@ -1282,6 +1283,113 @@ def test_hand_work_is_kept_when_leaving_and_asked_before_deleting(server, client
         assert "weathered temple" in client.get(f"/api/projects/{pid}/text/master").json()["text"]
         browser.close()
         assert errors == []
+
+
+@contextlib.contextmanager
+def _noted_master(server, client, env, engine):
+    """The master of a small project with one note, its notes shown: the page,
+    the project's path, and helpers to type and to read both texts."""
+    pdf = make_pdf(env / "s.pdf")
+    pid = client.post("/api/projects", files={"file": ("Sample.pdf", pdf.read_bytes())},
+                      data={"meta": "{}"}).json()["id"]
+    wait(client, client.post(f"/api/projects/{pid}/scriptor").json()["id"])
+    path = f"/api/projects/{pid}"
+    i = client.get(f"{path}/text/master").json()["text"].index("temple")
+    client.post(f"{path}/notes", json={"stage": "master", "text": "Keep me", "start": i, "end": i + 6})
+    with pw_api.sync_playwright() as pw:
+        try:
+            browser = getattr(pw, engine).launch()
+        except Exception as e:  # browser not installed here
+            pytest.skip(f"{engine} not available: {e}")
+        page = browser.new_page(viewport={"width": 1400, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("localStorage.setItem('translatio.lang','en')")
+        page.goto(f"{server}/#/p/{pid}/master")
+        page.wait_for_selector(".cm-content")
+        page.get_by_role("button", name=re.compile(r"^Notes\b")).click()      # the tab, not "Footnotes"
+        page.wait_for_selector(".item.note")
+        yield page, path
+        browser.close()
+        assert errors == []
+
+
+# typed before a word, then a click on "Done" in the same moment: the page does both
+TYPE = """([before, words, done]) => {
+    const v = document.querySelector('.editor-wrap').cmEditorView, i = v.state.doc.toString().indexOf(before);
+    v.dispatch({changes: {from: i, insert: words}});
+    if (done) [...document.querySelectorAll('.item.note button')].find((b) => b.textContent === 'Done').click();
+}"""
+SHOWN = "() => document.querySelector('.editor-wrap').cmEditorView.state.doc.toString()"
+
+
+def _saved_text(client, path, words):
+    """The text the server holds, once it has the words; else as it is after five seconds."""
+    for _ in range(50):
+        text = client.get(f"{path}/text/master").json()["text"]
+        if words in text:
+            break
+        time.sleep(0.1)
+    return text
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_what_was_just_typed_survives_a_click_on_a_note(server, client, env, engine):
+    with _noted_master(server, client, env, engine) as (page, path):
+        page.evaluate(TYPE, ["temple", "weathered ", True])
+        page.wait_for_selector(".item.note.closed")
+        assert "weathered temple" in page.evaluate(SHOWN)
+        assert "weathered temple" in _saved_text(client, path, "weathered temple")
+        assert client.get(f"{path}/text/master").json()["notes"][0]["status"] == "done"
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_save_during_a_slow_reload_is_not_undone(server, client, env, engine):
+    with _noted_master(server, client, env, engine) as (page, path):
+        # the text asked for arrives only after the save of what was typed since
+        page.evaluate("""() => {
+            const send = window.fetch; let slow = true;
+            window.fetch = async (url, opts) => {
+                const r = await send(url, opts);
+                if (slow && /\\/text\\/master$/.test(url) && (opts?.method || 'GET') === 'GET') {
+                    slow = false; await new Promise((ok) => setTimeout(ok, 2500)); window.late = true;
+                }
+                return r;
+            };
+        }""")
+        page.evaluate(TYPE, ["temple", "weathered ", True])
+        page.wait_for_function("() => window.late")
+        page.wait_for_selector(".item.note.closed")
+        assert "weathered temple" in page.evaluate(SHOWN)
+        assert "weathered temple" in _saved_text(client, path, "weathered temple")
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_an_edit_after_a_reload_lands_where_it_was_made(server, client, env, engine):
+    with _noted_master(server, client, env, engine) as (page, path):
+        # changed elsewhere, and taken in when the window comes to the front
+        cur = client.get(f"{path}/text/master").json()
+        new = cur["text"].replace("The first paragraph", "The very first and longest paragraph")
+        client.put(f"{path}/text/master", json={"text": new, "sha": cur["sha"]})
+        page.evaluate("() => window.dispatchEvent(new Event('focus'))")
+        page.wait_for_function(f"() => ({SHOWN})().includes('longest')")
+        # typed and left at once: only the change is sent
+        page.evaluate(TYPE, ["temple", "weathered ", False])
+        page.evaluate("() => window.dispatchEvent(new Event('pagehide'))")
+        assert _saved_text(client, path, "weathered") == new.replace("temple", "weathered temple", 1)
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_what_was_typed_into_a_text_changed_elsewhere_is_held(server, client, env, engine):
+    with _noted_master(server, client, env, engine) as (page, path):
+        cur = client.get(f"{path}/text/master").json()
+        client.put(f"{path}/text/master", json={"text": cur["text"].replace("temple", "pantheon", 1), "sha": cur["sha"]})
+        page.evaluate(TYPE, ["temple", "weathered ", True])
+        page.wait_for_function(f"() => ({SHOWN})().includes('pantheon')")
+        kept = client.get(f"{path}/text/master").json()["versions"][-1]
+        assert kept["label"] == "kept from a refused save"
+        held = client.get(f"{path}/text/master/versions/{kept['n']}")
+        assert held.status_code == 200 and "weathered temple" in held.text
 
 
 @pytest.mark.parametrize("engine", ENGINES)

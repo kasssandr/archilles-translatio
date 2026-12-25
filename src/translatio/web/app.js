@@ -825,6 +825,7 @@ async function reviewView(p, stage, sub) {
       if (e.status === 409) {
         const n = e.data && e.data.rescued;
         toast(n ? t("conflict_held", { n }) : t("conflict_reloaded"), true, 15000);
+        if (saving === p) saving = null;      // over: what is typed from here on is another save's
         await reload();
       } else { dirty = true; fail(e); }
     }).finally(() => { if (saving === p) { saving = null; sendingText = null; } });
@@ -852,13 +853,23 @@ async function reviewView(p, stage, sub) {
     saving = settled(text, before ? before.then(change, change) : change());
   }
   async function flush() { clearTimeout(saveTimer); await save(); if (saving) await saving; }
+  // Takes in what the server holds. What was typed and is not saved yet stays,
+  // and its save follows: the server's text replaces it only if it is another
+  // than the one typed into, and then the refused save holds it as a version.
   async function reload() {
-    const d = await api.get(`/api/projects/${pid}/text/${stage}`);
-    sha = d.sha; findings = d.findings; notes = d.notes; versions = d.versions; bookmarks = d.bookmarks || [];
+    let d, held;
+    do { held = sha; d = await api.get(`/api/projects/${pid}/text/${stage}`); } while (sha !== held);   // saved meanwhile: ask again
+    const ahead = (dirty || saving) && (d.sha === sha || (saving && d.text === sendingText));
+    if (dirty && !saving && !ahead) return save();
+    sha = d.sha; savedText = d.text;
+    findings = d.findings; notes = d.notes; versions = d.versions; bookmarks = d.bookmarks || [];
     cmpOptions();
-    if (d.text !== ed.text()) ed.setDoc(d.text);
-    dirty = false; status.textContent = t("all_saved");
-    ed.setItems(items()); renderTab(); refreshCounts(d.counts); loadLayout();
+    if (!ahead) {
+      if (d.text !== ed.text()) ed.setDoc(d.text);
+      dirty = false; status.textContent = t("all_saved");
+    }
+    if (d.text === ed.text()) ed.setItems(items());      // else the places are another text's; the save brings them
+    renderTab(); refreshCounts(d.counts); loadLayout();
     if (d.external) toast(t("held", { n: d.external }) + ` (${t("v_external")})`);
   }
   // A page mark set by hand -- a blank page, the flaps -- taken into the
