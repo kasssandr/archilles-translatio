@@ -480,7 +480,11 @@ async function productionView(p) {
 
 async function reviewView(p, stage, sub) {
   const pid = p.id;
-  const [data, info] = await Promise.all([api.get(`/api/projects/${pid}/text/${stage}`), api.get(`/api/projects/${pid}/pages`)]);
+  // What stands beside a translation comes with its text: the view is built in
+  // one go, and nothing in it moves or is still missing once the text is there.
+  const [data, info, beside] = await Promise.all([api.get(`/api/projects/${pid}/text/${stage}`), api.get(`/api/projects/${pid}/pages`),
+    stage === "translation" ? Promise.all([api.get(`/api/projects/${pid}/translation/paragraphs`), api.get(`/api/projects/${pid}/translation/status`)])
+      .catch((error) => ({ error })) : null]);
   if (data.external) toast(t("held", { n: data.external }) + ` (${t("v_external")})`);
 
   const pagesBox = h("div", { class: "pages" });
@@ -970,7 +974,8 @@ async function reviewView(p, stage, sub) {
       requestAnimationFrame(() => { if (!parallelOn) sizePages(); resync(); });
     };
     try {
-      const [ps, st] = await Promise.all([api.get(`/api/projects/${pid}/translation/paragraphs`), api.get(`/api/projects/${pid}/translation/status`)]);
+      if (beside.error) throw beside.error;
+      const [ps, st] = beside;
       parallel = ps;
       parallelEls = parallel.paragraphs.map((x, i) => {
         const acts = x.marks_only ? null : h("span", { class: "parallel-acts" },
